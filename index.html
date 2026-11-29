@@ -1,0 +1,2187 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>OrbitalShield 3D — Space Debris Avoidance &amp; Orbital Trajectory Simulator</title>
+<meta name="description" content="Real-time 3D simulator for low Earth orbit debris tracking, collision probability and avoidance manoeuvres." />
+
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Orbitron:wght@500;600;700;900&display=swap" rel="stylesheet" />
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          void: '#05050A',
+          panel: '#0A0F1A',
+          cyan: { DEFAULT: '#00f3ff', dim: '#0891a3' },
+          magenta: { DEFAULT: '#ff2bd6', dim: '#a31a88' }
+        },
+        fontFamily: {
+          display: ['Orbitron', 'system-ui', 'sans-serif'],
+          sans: ['Inter', 'system-ui', 'sans-serif']
+        }
+      }
+    }
+  };
+</script>
+
+<style>
+  :root {
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+
+    --void: #05050A;
+    --void-2: #080b14;
+    --cyan: #00f3ff;
+    --cyan-soft: rgba(0, 243, 255, 0.16);
+    --magenta: #ff2bd6;
+    --amber: #ffb020;
+    --danger: #ff3b51;
+    --safe: #2bffa3;
+    --ink: #e8f4f8;
+    --ink-dim: #8fa6b4;
+    --glass: rgba(10, 16, 28, 0.55);
+    --glass-strong: rgba(8, 13, 24, 0.82);
+    --hair: rgba(0, 243, 255, 0.18);
+  }
+  *, *::before, *::after { box-sizing: inherit; }
+
+  html { scroll-behavior: smooth; scroll-padding-top: calc(86px + env(safe-area-inset-top, 0px)); }
+
+  body {
+    margin: 0;
+    background: var(--void);
+    color: var(--ink);
+    font-family: 'Inter', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  /* Deep-space backdrop: faint orbital grid + two nebular pools */
+  body::before {
+    content: "";
+    position: fixed; inset: 0; z-index: -2; pointer-events: none;
+    background:
+      radial-gradient(900px 620px at 78% -8%, rgba(0, 243, 255, 0.10), transparent 62%),
+      radial-gradient(760px 520px at 8% 108%, rgba(255, 43, 214, 0.09), transparent 60%),
+      var(--void);
+  }
+  body::after {
+    content: "";
+    position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: 0.35;
+    background-image:
+      linear-gradient(rgba(0, 243, 255, 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0, 243, 255, 0.045) 1px, transparent 1px);
+    background-size: 64px 64px;
+    mask-image: radial-gradient(circle at 50% 30%, #000 20%, transparent 78%);
+    -webkit-mask-image: radial-gradient(circle at 50% 30%, #000 20%, transparent 78%);
+  }
+
+  .font-display { font-family: 'Orbitron', system-ui, sans-serif; letter-spacing: 0.02em; }
+
+  .glass {
+    background: var(--glass);
+    backdrop-filter: blur(16px) saturate(140%);
+    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    border: 1px solid var(--hair);
+    border-radius: 14px;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  }
+  .glass-solid { background: var(--glass-strong); }
+
+  /* Corner ticks — reads as instrument framing, not decoration */
+  .bracket { position: relative; }
+  .bracket::before, .bracket::after {
+    content: ""; position: absolute; width: 14px; height: 14px; pointer-events: none;
+    border-color: var(--cyan); opacity: 0.55;
+  }
+  .bracket::before { top: -1px; left: -1px; border-top: 2px solid; border-left: 2px solid; border-top-left-radius: 14px; }
+  .bracket::after { bottom: -1px; right: -1px; border-bottom: 2px solid; border-right: 2px solid; border-bottom-right-radius: 14px; }
+
+  .glow-cyan { text-shadow: 0 0 14px rgba(0, 243, 255, 0.55), 0 0 42px rgba(0, 243, 255, 0.22); }
+  .glow-magenta { text-shadow: 0 0 14px rgba(255, 43, 214, 0.55), 0 0 42px rgba(255, 43, 214, 0.2); }
+
+  .hair-label {
+    font-family: 'Inter', sans-serif;
+    font-size: 10.5px; font-weight: 600; letter-spacing: 0.16em;
+    color: var(--ink-dim); text-transform: uppercase;
+  }
+
+  .readout {
+    font-family: 'Orbitron', system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+
+  /* Sliders */
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 22px; background: transparent; cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px; border-radius: 99px;
+    background: linear-gradient(90deg, var(--cyan) 0%, var(--cyan) var(--fill, 40%), rgba(255,255,255,0.12) var(--fill, 40%), rgba(255,255,255,0.12) 100%);
+  }
+  input[type="range"]::-moz-range-track {
+    height: 4px; border-radius: 99px;
+    background: linear-gradient(90deg, var(--cyan) 0%, var(--cyan) var(--fill, 40%), rgba(255,255,255,0.12) var(--fill, 40%), rgba(255,255,255,0.12) 100%);
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 16px; height: 16px; margin-top: -6px; border-radius: 50%;
+    background: #04121a; border: 2px solid var(--cyan);
+    box-shadow: 0 0 12px rgba(0, 243, 255, 0.85);
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 14px; height: 14px; border-radius: 50%;
+    background: #04121a; border: 2px solid var(--cyan);
+    box-shadow: 0 0 12px rgba(0, 243, 255, 0.85);
+  }
+  input[type="range"]:focus-visible { outline: 2px solid var(--cyan); outline-offset: 6px; border-radius: 8px; }
+
+  /* Focus floor */
+  a:focus-visible, button:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid var(--cyan); outline-offset: 3px; border-radius: 8px;
+  }
+
+  .btn-primary {
+    background: linear-gradient(135deg, rgba(0, 243, 255, 0.18), rgba(255, 43, 214, 0.16));
+    border: 1px solid rgba(0, 243, 255, 0.45);
+    color: #dffcff;
+    transition: box-shadow 160ms ease, transform 120ms ease, border-color 160ms ease;
+    box-shadow: 0 0 0 rgba(0, 243, 255, 0);
+  }
+  .btn-primary:hover:not(:disabled) {
+    box-shadow: 0 0 28px rgba(0, 243, 255, 0.35);
+    border-color: rgba(0, 243, 255, 0.85);
+  }
+  .btn-primary:active:not(:disabled) { transform: translateY(1px); }
+  .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .btn-ghost {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: var(--ink-dim);
+    transition: color 160ms ease, border-color 160ms ease;
+  }
+  .btn-ghost:hover { color: var(--ink); border-color: var(--hair); }
+
+  .seg { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 3px; border-radius: 10px; background: rgba(255,255,255,0.05); }
+  .seg button { border-radius: 8px; padding: 6px 4px; font-size: 11.5px; font-weight: 600; color: var(--ink-dim); transition: background 160ms, color 160ms; }
+  .seg button[aria-pressed="true"] { background: rgba(0, 243, 255, 0.16); color: #d9fbff; box-shadow: inset 0 0 0 1px rgba(0,243,255,0.4); }
+
+  /* Status pip */
+  .pip { width: 8px; height: 8px; border-radius: 99px; background: var(--safe); box-shadow: 0 0 10px var(--safe); animation: pulse 2.4s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  /* Alert banner states */
+  .alert-nominal { border-color: rgba(43, 255, 163, 0.4); background: rgba(43, 255, 163, 0.10); color: #b7ffe0; }
+  .alert-caution { border-color: rgba(255, 176, 32, 0.45); background: rgba(255, 176, 32, 0.12); color: #ffe0ab; }
+  .alert-critical { border-color: rgba(255, 59, 81, 0.6); background: rgba(255, 59, 81, 0.16); color: #ffc9cf; animation: flash 0.85s steps(1, end) infinite; }
+  @keyframes flash { 0%, 49% { box-shadow: 0 0 26px rgba(255, 59, 81, 0.5); } 50%, 100% { box-shadow: 0 0 6px rgba(255, 59, 81, 0.12); } }
+
+  .gauge-track { height: 8px; border-radius: 99px; background: rgba(255,255,255,0.10); overflow: hidden; }
+  .gauge-fill { height: 100%; border-radius: 99px; transition: width 400ms cubic-bezier(.22,1,.36,1), background 400ms ease; }
+
+  #viewport { position: relative; width: 100%; height: clamp(440px, 74vh, 760px); }
+  #viewport canvas { display: block; width: 100% !important; height: 100% !important; border-radius: 16px; }
+
+  /* Click-to-pilot gate: sits above the canvas, intercepts wheel/touch so the
+     page scrolls normally until the person explicitly opts into camera control. */
+  #viewportGate {
+    position: absolute; inset: 0; z-index: 10;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(5, 5, 10, 0.22);
+    cursor: pointer;
+    opacity: 1;
+    transition: opacity 320ms ease;
+  }
+  #viewportGate .gate-chip {
+    display: flex; align-items: center; gap: 11px;
+    padding: 11px 20px 11px 14px; border-radius: 999px;
+    background: rgba(8, 13, 24, 0.85);
+    border: 1px solid rgba(0, 243, 255, 0.45);
+    box-shadow: 0 0 40px rgba(0, 243, 255, 0.18);
+  }
+  .gate-ring {
+    width: 30px; height: 30px; border-radius: 50%;
+    border: 2px solid var(--cyan);
+    position: relative;
+    animation: gatePulse 2.2s ease-in-out infinite;
+  }
+  .gate-ring::after {
+    content: ""; position: absolute; inset: 8px; border-radius: 50%; background: var(--cyan);
+  }
+  @keyframes gatePulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(0, 243, 255, 0.45); }
+    50% { box-shadow: 0 0 0 9px rgba(0, 243, 255, 0); }
+  }
+  #releaseCam {
+    position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 11;
+    display: none; align-items: center; gap: 6px;
+    padding: 7px 13px; border-radius: 999px;
+    background: rgba(8, 13, 24, 0.85);
+    border: 1px solid rgba(0, 243, 255, 0.4);
+    color: #9fe9f5; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em;
+    cursor: pointer;
+  }
+  #releaseCam.show { display: flex; }
+  @media (max-width: 767px) { #releaseCam { display: none !important; } }
+  @media (max-width: 767px) { #cameraHint { display: none !important; } }
+
+  /* One orchestrated reveal on load — hero copy only, nothing else animates on scroll */
+  .reveal { opacity: 0; transform: translateY(16px); transition: opacity 760ms ease, transform 760ms cubic-bezier(.16,1,.3,1); }
+  body.loaded .reveal { opacity: 1; transform: none; }
+  .reveal.d1 { transition-delay: 90ms; }
+  .reveal.d2 { transition-delay: 170ms; }
+
+  .logo-ring { transform-origin: 20px 20px; animation: logoSpin 16s linear infinite; }
+  @keyframes logoSpin { to { transform: rotate(360deg); } }
+
+  .hud-scroll { max-height: 100%; }
+
+  .sci-only { display: none; }
+  body[data-mode="scientific"] .sci-only { display: block; }
+  body[data-mode="scientific"] .simple-only { display: none; }
+
+  .eq {
+    font-family: 'Orbitron', system-ui, sans-serif;
+    font-size: 12px; color: #9fe9f5;
+    background: rgba(0, 243, 255, 0.07);
+    border-left: 2px solid rgba(0, 243, 255, 0.5);
+    padding: 7px 10px; border-radius: 0 8px 8px 0;
+  }
+
+  .link-nav { color: var(--ink-dim); transition: color 160ms ease; position: relative; }
+  .link-nav:hover, .link-nav:focus-visible { color: var(--cyan); }
+
+  .card-concept { transition: border-color 200ms ease, box-shadow 200ms ease; }
+  .card-concept:hover { border-color: rgba(0, 243, 255, 0.45); box-shadow: 0 0 34px rgba(0, 243, 255, 0.12); }
+
+  canvas.flat { width: 100%; display: block; border-radius: 10px; }
+
+  .tag { font-size: 10.5px; letter-spacing: 0.1em; padding: 3px 8px; border-radius: 99px; border: 1px solid var(--hair); color: #9fe9f5; }
+
+  .burn-flash { animation: burn 900ms ease-out; }
+  @keyframes burn {
+    0% { box-shadow: 0 0 0 rgba(255, 43, 214, 0.9); }
+    18% { box-shadow: 0 0 60px rgba(255, 43, 214, 0.75); }
+    100% { box-shadow: 0 0 0 rgba(255, 43, 214, 0); }
+  }
+
+  .log-line { font-size: 11.5px; line-height: 1.5; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+  .log-line b { color: #b9f2ff; font-weight: 600; }
+
+  @media (max-width: 640px) {
+    #controlPanel { left: 0.75rem; right: 0.75rem; top: 0.75rem; width: auto; padding: 0.85rem; }
+    #viewport { height: clamp(480px, 82vh, 700px); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .pip, .alert-critical, .burn-flash, .gate-ring, .logo-ring { animation: none !important; }
+    .reveal { transition: none !important; opacity: 1 !important; transform: none !important; }
+    * { transition-duration: 1ms !important; }
+  }
+</style>
+</head>
+
+<body data-mode="simplified">
+
+<!-- ══════════════════ HEADER ══════════════════ -->
+<header class="sticky z-50 backdrop-blur-xl" style="top: env(safe-area-inset-top, 0px); background: rgba(5,5,10,0.72); border-bottom: 1px solid var(--hair);">
+  <div class="mx-auto max-w-[1400px] px-5 h-[74px] flex items-center justify-between gap-4">
+
+    <a href="#top" class="flex items-center gap-3 shrink-0">
+      <svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true">
+        <circle cx="20" cy="20" r="8" fill="none" stroke="#00f3ff" stroke-width="1.6"/>
+        <g class="logo-ring">
+          <ellipse cx="20" cy="20" rx="17" ry="7" fill="none" stroke="#00f3ff" stroke-width="1.2" opacity="0.65" transform="rotate(-28 20 20)"/>
+          <ellipse cx="20" cy="20" rx="17" ry="7" fill="none" stroke="#ff2bd6" stroke-width="1.2" opacity="0.5" transform="rotate(34 20 20)"/>
+          <circle cx="34" cy="13" r="2.2" fill="#ff2bd6"/>
+          <circle cx="6" cy="26" r="1.6" fill="#00f3ff"/>
+        </g>
+      </svg>
+      <span class="font-display text-[19px] font-bold text-white glow-cyan">OrbitalShield<span class="text-cyan"> 3D</span></span>
+    </a>
+
+    <nav class="hidden lg:flex items-center gap-8 text-[13.5px] font-medium">
+      <a class="link-nav" href="#simulator">3D Simulator</a>
+      <a class="link-nav" href="#physics">Orbital Physics</a>
+      <a class="link-nav" href="#analytics">Analytics</a>
+      <a class="link-nav" href="#vision2030">Vision 2030</a>
+    </nav>
+
+    <div class="flex items-center gap-2.5 glass px-3.5 py-2 rounded-full" style="border-radius:99px;">
+      <span class="pip" id="statusPip" aria-hidden="true"></span>
+      <span class="hair-label hidden sm:block" style="letter-spacing:0.12em;">System status:</span>
+      <span class="readout text-[11.5px] text-cyan" id="statusText">Tracking LEO debris</span>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+
+<!-- ══════════════════ 1. HERO / 3D ENGINE ══════════════════ -->
+<section id="simulator" class="mx-auto max-w-[1400px] px-5 pt-10 pb-6">
+
+  <div class="flex flex-wrap items-end justify-between gap-5 mb-6">
+    <div class="max-w-[62ch]">
+      <div class="flex items-center gap-2.5 mb-3 reveal">
+        <span class="tag">Low Earth Orbit · 300–1200 km</span>
+        <span class="tag" style="border-color: rgba(255,43,214,0.35); color:#ffc0ef;">Live conjunction screening</span>
+      </div>
+      <h1 class="reveal d1 font-display text-[clamp(28px,4.4vw,46px)] font-black leading-[1.08] text-white">
+        Space debris avoidance and<br class="hidden sm:block" />
+        <span class="text-cyan glow-cyan">orbital trajectory</span> simulator
+      </h1>
+      <p class="reveal d2 mt-4 text-[15px] leading-relaxed text-[var(--ink-dim)]">
+        Fly a spacecraft through a congested low Earth orbit, watch the collision probability climb as
+        tracked debris closes in, and burn fuel to move out of the way. Click the viewport to take the
+        camera, drag to orbit, scroll to zoom — click away any time to keep scrolling the page normally.
+      </p>
+    </div>
+
+    <div class="flex gap-3">
+      <div class="glass bracket px-4 py-3 min-w-[118px]">
+        <div class="hair-label">Tracked objects</div>
+        <div class="readout text-[22px] text-white mt-1" id="statDebris">0</div>
+      </div>
+      <div class="glass bracket px-4 py-3 min-w-[118px]">
+        <div class="hair-label">Manoeuvres</div>
+        <div class="readout text-[22px] text-magenta mt-1" id="statBurns">0</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Viewport + overlays -->
+  <div class="relative rounded-2xl overflow-hidden" style="border:1px solid var(--hair); box-shadow: 0 30px 90px rgba(0,0,0,0.65);">
+    <div id="viewport" aria-label="Interactive 3D view of Earth, one spacecraft and tracked orbital debris">
+      <div id="viewportGate" role="button" tabindex="0" aria-label="Click to enable camera controls">
+        <span class="gate-chip">
+          <span class="gate-ring" aria-hidden="true"></span>
+          <span class="font-display text-[12px] text-cyan glow-cyan">Click to pilot the camera</span>
+        </span>
+      </div>
+    </div>
+    <button id="releaseCam" type="button">Camera active · click outside to release</button>
+
+    <!-- Loading veil -->
+    <div id="loader" class="absolute inset-0 grid place-items-center" style="background:#05050A;">
+      <div class="text-center">
+        <div class="font-display text-cyan text-[13px] glow-cyan">Initialising orbital scene…</div>
+        <div class="hair-label mt-2" id="loaderMsg">Generating Earth surface</div>
+      </div>
+    </div>
+
+    <!-- LEFT: control panel -->
+    <div class="absolute left-4 top-4 w-[min(320px,calc(100%-2rem))] glass glass-solid bracket p-4 pointer-events-auto" id="controlPanel">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-display text-[13px] text-white">Flight controls</h2>
+        <span class="hair-label" id="modeTag">Simplified</span>
+      </div>
+
+      <div class="seg mb-4" role="group" aria-label="Detail mode">
+        <button id="btnSimple" aria-pressed="true">Simplified</button>
+        <button id="btnSci" aria-pressed="false">Scientific</button>
+      </div>
+
+      <!-- Altitude -->
+      <div class="mb-3.5">
+        <div class="flex items-baseline justify-between mb-1.5">
+          <label class="hair-label" for="altSlider">Orbital altitude <span class="normal-case tracking-normal text-cyan">h</span></label>
+          <span class="readout text-[13px] text-cyan" id="altVal">550 km</span>
+        </div>
+        <input id="altSlider" type="range" min="300" max="1200" step="5" value="550" />
+        <p class="sci-only mt-1.5 text-[11px] text-[var(--ink-dim)] leading-snug">
+          Semi-major axis a = R<sub>⊕</sub> + h = <span id="semiMajor" class="text-cyan">6921</span> km
+        </p>
+      </div>
+
+      <!-- Delta-v -->
+      <div class="mb-4">
+        <div class="flex items-baseline justify-between mb-1.5">
+          <label class="hair-label" for="dvSlider">Thrust impulse <span class="normal-case tracking-normal text-magenta">Δv</span></label>
+          <span class="readout text-[13px] text-magenta" id="dvVal">45 m/s</span>
+        </div>
+        <input id="dvSlider" type="range" min="0" max="200" step="1" value="45" />
+        <p class="sci-only mt-1.5 text-[11px] text-[var(--ink-dim)] leading-snug">
+          Predicted altitude change Δh ≈ <span id="dhPredict" class="text-magenta">+12</span> km · propellant cost
+          <span id="fuelCost" class="text-magenta">5.4</span>%
+        </p>
+      </div>
+
+      <button id="btnManeuver" class="btn-primary w-full rounded-xl py-3 font-display text-[12.5px] font-bold">
+        Execute avoidance manoeuvre
+      </button>
+
+      <div class="grid grid-cols-2 gap-2 mt-2.5">
+        <button id="btnReset" class="btn-ghost rounded-lg py-2 text-[11.5px] font-semibold">Reset mission</button>
+        <button id="btnPause" class="btn-ghost rounded-lg py-2 text-[11.5px] font-semibold" aria-pressed="false">Pause</button>
+      </div>
+
+      <p class="sci-only mt-3 eq">Δa = 2a·Δv / v &nbsp;(tangential burn, near-circular)</p>
+      <p class="simple-only mt-3 text-[11px] leading-snug text-[var(--ink-dim)]">
+        A short engine burn raises the orbit. Higher orbit, fewer neighbours — but you can't get the fuel back.
+      </p>
+    </div>
+
+    <!-- RIGHT: HUD dashboard -->
+    <div class="absolute right-4 top-4 w-[min(300px,calc(100%-2rem))] glass glass-solid bracket p-4 hidden md:block" id="hudPanel">
+      <h2 class="font-display text-[13px] text-white mb-3">Telemetry</h2>
+
+      <div class="mb-3">
+        <div class="hair-label mb-1">Collision probability P<sub>c</sub></div>
+        <div class="flex items-end gap-2">
+          <span class="readout text-[26px] leading-none" id="pcVal" style="color: var(--safe);">1.0e-7</span>
+          <span class="text-[11px] text-[var(--ink-dim)] mb-0.5" id="pcWord">negligible</span>
+        </div>
+        <div class="gauge-track mt-2"><div class="gauge-fill" id="pcBar" style="width:4%; background: var(--safe);"></div></div>
+      </div>
+
+      <div class="mb-3">
+        <div class="flex items-baseline justify-between">
+          <span class="hair-label">Fuel remaining</span>
+          <span class="readout text-[13px]" id="fuelVal" style="color: var(--cyan);">100%</span>
+        </div>
+        <div class="gauge-track mt-1.5"><div class="gauge-fill" id="fuelBar" style="width:100%; background: var(--cyan);"></div></div>
+        <div class="sci-only mt-1 text-[10.5px] text-[var(--ink-dim)]">Δv budget remaining: <span id="dvBudget">833</span> m/s</div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 mb-3">
+        <div class="rounded-lg p-2.5" style="background: rgba(255,255,255,0.04);">
+          <div class="hair-label">Miss distance</div>
+          <div class="readout text-[15px] text-white mt-0.5" id="missVal">— km</div>
+        </div>
+        <div class="rounded-lg p-2.5" style="background: rgba(255,255,255,0.04);">
+          <div class="hair-label">Orbital speed</div>
+          <div class="readout text-[15px] text-white mt-0.5" id="speedVal">7.59 km/s</div>
+        </div>
+        <div class="rounded-lg p-2.5" style="background: rgba(255,255,255,0.04);">
+          <div class="hair-label">Period</div>
+          <div class="readout text-[15px] text-white mt-0.5" id="periodVal">95.6 min</div>
+        </div>
+        <div class="rounded-lg p-2.5" style="background: rgba(255,255,255,0.04);">
+          <div class="hair-label">Inclination</div>
+          <div class="readout text-[15px] text-white mt-0.5" id="incVal">51.6°</div>
+        </div>
+      </div>
+
+      <div class="sci-only mb-3">
+        <p class="eq">v = √(μ / r) · μ = 398600 km³/s²</p>
+        <p class="eq mt-1.5">P<sub>c</sub> = exp(−d² / 2σ²) · σ = 160 km</p>
+      </div>
+
+      <div id="alertBanner" class="alert-nominal rounded-xl border px-3 py-2.5 text-[12px] font-semibold text-center" role="status" aria-live="polite">
+        Trajectory clear — no conjunction inside screening volume
+      </div>
+
+      <div class="mt-3 pt-3" style="border-top:1px solid rgba(255,255,255,0.08);">
+        <div class="hair-label mb-1.5">Event log</div>
+        <div id="eventLog" class="space-y-1 max-h-[92px] overflow-y-auto pr-1"></div>
+      </div>
+    </div>
+
+    <!-- Mobile HUD strip -->
+    <div class="md:hidden absolute left-4 right-4 bottom-4 glass glass-solid p-3 grid grid-cols-3 gap-2 text-center">
+      <div><div class="hair-label">P<sub>c</sub></div><div class="readout text-[13px]" id="pcValM" style="color:var(--safe)">1.0e-7</div></div>
+      <div><div class="hair-label">Fuel</div><div class="readout text-[13px] text-cyan" id="fuelValM">100%</div></div>
+      <div><div class="hair-label">Miss</div><div class="readout text-[13px] text-white" id="missValM">—</div></div>
+    </div>
+
+    <!-- Camera hint (shown only once the camera is engaged) -->
+    <div id="cameraHint" class="absolute left-1/2 -translate-x-1/2 bottom-4 items-center gap-4 glass px-4 py-2" style="border-radius:99px; display:none;">
+      <span class="hair-label">Drag — rotate</span>
+      <span class="hair-label">Scroll — zoom</span>
+      <span class="hair-label">Altitude exaggerated ×3 for legibility</span>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════ 2. PHYSICS MODULE ══════════════════ -->
+<section id="physics" class="mx-auto max-w-[1400px] px-5 py-16">
+  <div class="max-w-[70ch] mb-9">
+    <h2 class="font-display text-[clamp(22px,3vw,32px)] font-bold text-white">The physics behind the shield</h2>
+    <p class="mt-3 text-[15px] leading-relaxed text-[var(--ink-dim)]">
+      Three ideas explain almost everything in the simulator above: how an orbit is described,
+      why a single collision can multiply, and what we can actually do about the debris already up there.
+    </p>
+  </div>
+
+  <div class="grid gap-5 lg:grid-cols-3">
+
+    <!-- Card 1: orbital elements -->
+    <article class="glass card-concept p-5">
+      <h3 class="font-display text-[15px] text-white mb-1">Orbital elements</h3>
+      <p class="text-[13px] text-[var(--ink-dim)] leading-relaxed mb-4">
+        Two numbers set the shape and tilt of a path. Move them and watch the orbit redraw.
+      </p>
+
+      <canvas id="elemCanvas" class="flat" height="200" aria-label="Diagram of an orbit around Earth showing semi-major axis and inclination"></canvas>
+
+      <div class="mt-4 space-y-3.5">
+        <div>
+          <div class="flex items-baseline justify-between mb-1">
+            <label class="hair-label" for="elemA">Semi-major axis a</label>
+            <span class="readout text-[12px] text-cyan" id="elemAVal">7000 km</span>
+          </div>
+          <input id="elemA" type="range" min="6600" max="9000" step="50" value="7000" />
+        </div>
+        <div>
+          <div class="flex items-baseline justify-between mb-1">
+            <label class="hair-label" for="elemI">Inclination i</label>
+            <span class="readout text-[12px] text-magenta" id="elemIVal">51.6°</span>
+          </div>
+          <input id="elemI" type="range" min="0" max="120" step="1" value="52" />
+        </div>
+        <p class="text-[12px] leading-snug text-[var(--ink-dim)]" id="elemNote"></p>
+      </div>
+    </article>
+
+    <!-- Card 2: Kessler -->
+    <article class="glass card-concept p-5">
+      <h3 class="font-display text-[15px] text-white mb-1">Kessler syndrome</h3>
+      <p class="text-[13px] text-[var(--ink-dim)] leading-relaxed mb-4">
+        Every impact makes fragments, and fragments cause impacts. Start the cascade and watch the count run away.
+      </p>
+
+      <canvas id="kesslerCanvas" class="flat" height="200" aria-label="Simulation of a collision cascade in orbit"></canvas>
+
+      <div class="grid grid-cols-2 gap-3 mt-4 mb-3">
+        <div class="rounded-lg p-2.5" style="background: rgba(255,255,255,0.04);">
+          <div class="hair-label">Objects</div>
+          <div class="readout text-[17px] text-white mt-0.5" id="kObjects">40</div>
+        </div>
+        <div class="rounded-lg p-2.5" style="background: rgba(255,255,255,0.04);">
+          <div class="hair-label">Collisions</div>
+          <div class="readout text-[17px] mt-0.5" style="color: var(--danger);" id="kHits">0</div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <button id="kToggle" class="btn-primary rounded-lg py-2.5 text-[12px] font-display font-bold">Start cascade</button>
+        <button id="kReset" class="btn-ghost rounded-lg py-2.5 text-[12px] font-semibold">Reset</button>
+      </div>
+      <p class="mt-3 text-[12px] leading-snug text-[var(--ink-dim)]" id="kNote">
+        Below the cascade threshold, removal beats creation and the population decays.
+      </p>
+    </article>
+
+    <!-- Card 3: ADR -->
+    <article class="glass card-concept p-5">
+      <h3 class="font-display text-[15px] text-white mb-1">Active debris removal</h3>
+      <p class="text-[13px] text-[var(--ink-dim)] leading-relaxed mb-4">
+        Three families of hardware, each suited to a different class of target.
+      </p>
+
+      <div class="rounded-xl overflow-hidden mb-4" style="border:1px solid var(--hair);">
+        <canvas id="adrCanvas" class="flat" height="176" style="border-radius:0;" aria-label="Illustration of the selected debris removal method"></canvas>
+      </div>
+
+      <div class="flex gap-2 mb-4" role="tablist" aria-label="Removal method">
+        <button class="adr-tab btn-ghost flex-1 rounded-lg py-2 text-[11.5px] font-semibold" data-adr="laser" role="tab" aria-selected="true">Laser</button>
+        <button class="adr-tab btn-ghost flex-1 rounded-lg py-2 text-[11.5px] font-semibold" data-adr="net" role="tab" aria-selected="false">Net</button>
+        <button class="adr-tab btn-ghost flex-1 rounded-lg py-2 text-[11.5px] font-semibold" data-adr="arm" role="tab" aria-selected="false">Robotic arm</button>
+      </div>
+
+      <h4 class="font-display text-[13px] text-cyan mb-1.5" id="adrTitle">Laser ablation</h4>
+      <p class="text-[13px] leading-relaxed text-[var(--ink-dim)]" id="adrBody"></p>
+      <div class="mt-3 flex flex-wrap gap-2" id="adrTags"></div>
+    </article>
+  </div>
+</section>
+
+<!-- ══════════════════ 3. ANALYTICS ══════════════════ -->
+<section id="analytics" class="mx-auto max-w-[1400px] px-5 py-16">
+  <div class="grid gap-5 lg:grid-cols-[1.35fr_1fr]">
+
+    <div class="glass bracket p-6">
+      <div class="flex flex-wrap items-end justify-between gap-3 mb-5">
+        <div>
+          <h2 class="font-display text-[19px] text-white">Fuel spent against risk removed</h2>
+          <p class="mt-1.5 text-[13px] text-[var(--ink-dim)] max-w-[52ch]">
+            Propellant is linear. Risk reduction saturates. The marker follows the Δv slider in the simulator.
+          </p>
+        </div>
+        <div class="text-right">
+          <div class="hair-label">Efficiency at current Δv</div>
+          <div class="readout text-[22px] text-cyan" id="effVal">—</div>
+        </div>
+      </div>
+
+      <canvas id="chartCanvas" class="flat" height="330" aria-label="Chart comparing propellant consumed and collision risk reduced across delta-v"></canvas>
+
+      <div class="flex flex-wrap gap-5 mt-4">
+        <span class="flex items-center gap-2 text-[12px] text-[var(--ink-dim)]"><i style="width:14px;height:3px;background:var(--cyan);display:inline-block;border-radius:2px;"></i> Risk reduction</span>
+        <span class="flex items-center gap-2 text-[12px] text-[var(--ink-dim)]"><i style="width:14px;height:3px;background:var(--magenta);display:inline-block;border-radius:2px;"></i> Propellant consumed</span>
+        <span class="flex items-center gap-2 text-[12px] text-[var(--ink-dim)]"><i style="width:14px;height:10px;background:rgba(0,243,255,0.14);display:inline-block;border-radius:2px;border:1px solid rgba(0,243,255,0.4)"></i> Best value band</span>
+      </div>
+    </div>
+
+    <div class="grid gap-5 content-start">
+      <div class="glass p-5">
+        <h3 class="font-display text-[14px] text-white mb-3">What the curve says</h3>
+        <p class="text-[13.5px] leading-relaxed text-[var(--ink-dim)]" id="chartInsight"></p>
+      </div>
+
+      <div class="glass p-5">
+        <h3 class="font-display text-[14px] text-white mb-4">Mission ledger</h3>
+        <dl class="space-y-3">
+          <div class="flex items-baseline justify-between"><dt class="text-[13px] text-[var(--ink-dim)]">Manoeuvres executed</dt><dd class="readout text-[15px] text-white" id="ledgerBurns">0</dd></div>
+          <div class="flex items-baseline justify-between"><dt class="text-[13px] text-[var(--ink-dim)]">Total Δv applied</dt><dd class="readout text-[15px] text-magenta" id="ledgerDv">0 m/s</dd></div>
+          <div class="flex items-baseline justify-between"><dt class="text-[13px] text-[var(--ink-dim)]">Close approaches</dt><dd class="readout text-[15px]" style="color:var(--amber)" id="ledgerConj">0</dd></div>
+          <div class="flex items-baseline justify-between"><dt class="text-[13px] text-[var(--ink-dim)]">Peak P<sub>c</sub> recorded</dt><dd class="readout text-[15px]" style="color:var(--danger)" id="ledgerPeak">0.0e+0</dd></div>
+          <div class="flex items-baseline justify-between"><dt class="text-[13px] text-[var(--ink-dim)]">Mission time</dt><dd class="readout text-[15px] text-cyan" id="ledgerTime">00:00</dd></div>
+        </dl>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════ 4. VISION 2030 ══════════════════ -->
+<section id="vision2030" class="mx-auto max-w-[1400px] px-5 py-16">
+  <div class="glass bracket relative overflow-hidden p-7 md:p-10">
+    <div class="absolute -right-24 -top-24 w-[380px] h-[380px] rounded-full pointer-events-none"
+         style="background: radial-gradient(circle, rgba(0,243,255,0.14), transparent 68%);"></div>
+
+    <div class="relative grid gap-9 lg:grid-cols-[1.25fr_1fr]">
+      <div>
+        <span class="tag">Saudi Vision 2030 · Space sector</span>
+        <h2 class="font-display text-[clamp(22px,3vw,32px)] font-bold text-white mt-4 leading-snug">
+          Orbital sustainability as national capability
+        </h2>
+        <p class="mt-4 text-[15px] leading-relaxed text-[var(--ink-dim)] max-w-[62ch]">
+          Vision 2030 sets out to diversify the Saudi economy and grow advanced technology sectors at home.
+          Space is one of them: the Saudi Space Agency coordinates national activity, satellite programmes are
+          expanding, and every new asset in low Earth orbit needs a debris environment it can survive in.
+          A simulator like this one is the training ground for the skills those programmes run on — orbital
+          mechanics, conjunction assessment, and autonomous manoeuvre planning.
+        </p>
+
+        <div class="grid sm:grid-cols-3 gap-4 mt-7">
+          <div class="rounded-xl p-4" style="background: rgba(0,243,255,0.06); border:1px solid var(--hair);">
+            <h3 class="font-display text-[12.5px] text-cyan mb-1.5">Protecting assets</h3>
+            <p class="text-[12.5px] leading-snug text-[var(--ink-dim)]">Communications and Earth-observation satellites stay useful only if they stay intact.</p>
+          </div>
+          <div class="rounded-xl p-4" style="background: rgba(255,43,214,0.06); border:1px solid rgba(255,43,214,0.22);">
+            <h3 class="font-display text-[12.5px] mb-1.5" style="color:#ff8fe4;">Home-grown expertise</h3>
+            <p class="text-[12.5px] leading-snug text-[var(--ink-dim)]">Flight dynamics and collision-avoidance work builds engineers, not just hardware.</p>
+          </div>
+          <div class="rounded-xl p-4" style="background: rgba(43,255,163,0.05); border:1px solid rgba(43,255,163,0.2);">
+            <h3 class="font-display text-[12.5px] mb-1.5" style="color:#8dffcd;">Shared orbits</h3>
+            <p class="text-[12.5px] leading-snug text-[var(--ink-dim)]">Debris respects no borders, so mitigation standards are set internationally.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid gap-4 content-start">
+        <div class="glass p-5">
+          <div class="hair-label">Tracked objects larger than 10 cm</div>
+          <div class="readout text-[30px] text-white mt-1.5 glow-cyan" id="countA">0</div>
+          <p class="text-[12px] text-[var(--ink-dim)] mt-1">Catalogued and followed from the ground</p>
+        </div>
+        <div class="glass p-5">
+          <div class="hair-label">Fragments between 1 and 10 cm</div>
+          <div class="readout text-[30px] mt-1.5" style="color:var(--magenta);" id="countB">0</div>
+          <p class="text-[12px] text-[var(--ink-dim)] mt-1">Too small to track reliably, large enough to destroy a satellite</p>
+        </div>
+        <div class="glass p-5">
+          <div class="hair-label">Typical LEO impact speed</div>
+          <div class="readout text-[30px] mt-1.5" style="color:var(--amber);" id="countC">0</div>
+          <p class="text-[12px] text-[var(--ink-dim)] mt-1">Kilometres per second — an aluminium fleck hits like a bullet</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer class="mx-auto max-w-[1400px] px-5 pb-14">
+  <div class="pt-7 flex flex-wrap items-center justify-between gap-4" style="border-top:1px solid rgba(255,255,255,0.08);">
+    <span class="font-display text-[12px] text-[var(--ink-dim)]">OrbitalShield 3D — educational orbital mechanics simulator</span>
+    <span class="text-[11.5px] text-[var(--ink-dim)]">Physics simplified for teaching: two-body motion, circular orbits, impulsive burns.</span>
+  </div>
+</footer>
+
+</main>
+
+<!-- ══════════════════ LIBRARIES ══════════════════ -->
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+<script>
+/* ═══════════════════════════════════════════════════════════════
+   OrbitalShield 3D
+   Single-file simulator: Three.js scene + physics + 2D canvases
+   ═══════════════════════════════════════════════════════════════ */
+(function () {
+  'use strict';
+
+  /* ---------- Constants ---------- */
+  const MU = 398600.4418;        // km^3 / s^2
+  const R_EARTH = 6371;          // km
+  const EARTH_UNITS = 2;         // scene units for Earth radius
+  const ALT_EXAG = 3;            // visual altitude exaggeration
+  const KM_PER_UNIT = R_EARTH / EARTH_UNITS;
+  const SIGMA = 160;             // km, screening volume sigma for Pc model
+  const DEBRIS_COUNT = 160;
+  const FUEL_PER_DV = 0.12;      // % of tank per m/s
+  const TRAIL_LEN = 420;
+  const REDUCED_MOTION = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const state = {
+    altitude: 550,
+    targetAltitude: 550,
+    dv: 45,
+    fuel: 100,
+    inclination: 51.6,
+    theta: 0,
+    burns: 0,
+    totalDv: 0,
+    conjunctions: 0,
+    peakPc: 0,
+    pc: 1e-7,
+    missKm: 9999,
+    paused: false,
+    maneuvering: 0,
+    elapsed: 0,
+    conjLatch: false,
+    mode: 'simplified'
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  /* ═══════════ 1. EARTH TEXTURE (procedural, no external assets) ═══════════ */
+
+  // Coarse continent outlines as [lon, lat] pairs — enough to read as Earth.
+  const LANDMASSES = [
+    // Africa
+    [[-17,15],[-8,5],[2,5],[9,3],[9,-1],[12,-6],[13,-17],[15,-28],[20,-35],[27,-34],[33,-26],[40,-16],[41,-4],[43,0],[51,12],[43,12],[33,31],[20,33],[10,32],[0,20],[-17,15]],
+    // Eurasia
+    [[-10,36],[0,43],[8,44],[18,40],[24,38],[30,37],[36,36],[45,40],[50,44],[58,44],[66,40],[74,31],[80,22],[88,21],[93,16],[98,9],[104,10],[110,20],[118,24],[122,32],[126,40],[130,45],[138,48],[142,54],[152,60],[162,62],[170,68],[160,71],[140,73],[120,74],[100,76],[80,74],[60,70],[40,68],[30,70],[18,70],[8,60],[4,56],[0,50],[-5,48],[-10,36]],
+    // North America
+    [[-168,65],[-160,58],[-150,60],[-140,60],[-130,52],[-124,48],[-120,35],[-110,24],[-100,20],[-94,18],[-90,20],[-83,10],[-81,25],[-80,32],[-70,42],[-60,47],[-55,52],[-65,60],[-70,68],[-80,72],[-95,72],[-110,70],[-125,70],[-140,70],[-155,71],[-168,65]],
+    // South America
+    [[-81,0],[-78,-5],[-75,-15],[-70,-20],[-70,-30],[-73,-40],[-75,-50],[-68,-55],[-62,-40],[-58,-35],[-52,-30],[-48,-25],[-40,-20],[-35,-8],[-45,-1],[-50,4],[-60,8],[-70,10],[-78,8],[-81,0]],
+    // Australia
+    [[114,-22],[122,-18],[130,-12],[137,-12],[142,-11],[145,-15],[150,-22],[153,-28],[150,-37],[145,-38],[140,-38],[130,-32],[120,-34],[115,-34],[113,-26],[114,-22]],
+    // Greenland
+    [[-45,60],[-30,68],[-22,72],[-25,80],[-40,83],[-55,82],[-60,76],[-55,68],[-45,60]],
+    // Madagascar
+    [[43,-12],[50,-15],[48,-24],[44,-25],[43,-18],[43,-12]],
+    // Japan
+    [[130,32],[136,35],[141,40],[145,44],[141,41],[137,36],[132,33],[130,32]],
+    // Britain / Ireland
+    [[-6,50],[1,51],[2,53],[-1,58],[-5,58],[-6,54],[-6,50]],
+    // Arabian Peninsula emphasis (kept part of Eurasia body, drawn for definition)
+    [[35,29],[43,30],[50,29],[57,25],[56,18],[52,15],[45,13],[39,16],[35,22],[35,29]]
+  ];
+
+  function lonLatToXY(lon, lat, w, h) {
+    return [((lon + 180) / 360) * w, ((90 - lat) / 180) * h];
+  }
+
+  function makeEarthTexture() {
+    const w = 2048, h = 1024;
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+
+    // Ocean
+    const og = g.createLinearGradient(0, 0, 0, h);
+    og.addColorStop(0.00, '#07131f');
+    og.addColorStop(0.18, '#0a2033');
+    og.addColorStop(0.50, '#0d2c47');
+    og.addColorStop(0.82, '#0a2033');
+    og.addColorStop(1.00, '#07131f');
+    g.fillStyle = og;
+    g.fillRect(0, 0, w, h);
+
+    // Subtle ocean mottling
+    for (let i = 0; i < 900; i++) {
+      const x = Math.random() * w, y = Math.random() * h, r = 20 + Math.random() * 90;
+      g.fillStyle = 'rgba(20,80,120,' + (0.012 + Math.random() * 0.02) + ')';
+      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    }
+
+    // Land
+    const drawPoly = (pts, fill, stroke, lineW) => {
+      g.beginPath();
+      pts.forEach((p, i) => {
+        const [x, y] = lonLatToXY(p[0], p[1], w, h);
+        if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+      });
+      g.closePath();
+      g.fillStyle = fill; g.fill();
+      if (stroke) { g.strokeStyle = stroke; g.lineWidth = lineW || 2; g.stroke(); }
+    };
+
+    const landGrad = g.createLinearGradient(0, 0, 0, h);
+    landGrad.addColorStop(0, '#1b3a3a');
+    landGrad.addColorStop(0.5, '#1f4438');
+    landGrad.addColorStop(1, '#1b3a3a');
+
+    LANDMASSES.forEach((poly) => {
+      g.save();
+      g.shadowColor = 'rgba(0,243,255,0.35)';
+      g.shadowBlur = 16;
+      drawPoly(poly, landGrad, 'rgba(0,243,255,0.45)', 2.2);
+      g.restore();
+      // Repeat shifted copies so the seam wraps cleanly
+      g.save();
+      g.translate(w, 0); drawPoly(poly, landGrad, 'rgba(0,243,255,0.28)', 2);
+      g.restore();
+      g.save();
+      g.translate(-w, 0); drawPoly(poly, landGrad, 'rgba(0,243,255,0.28)', 2);
+      g.restore();
+    });
+
+    // Polar ice
+    const ice = g.createLinearGradient(0, 0, 0, h * 0.085);
+    ice.addColorStop(0, 'rgba(224,248,255,0.92)');
+    ice.addColorStop(1, 'rgba(224,248,255,0)');
+    g.fillStyle = ice; g.fillRect(0, 0, w, h * 0.085);
+    const ice2 = g.createLinearGradient(0, h, 0, h * 0.90);
+    ice2.addColorStop(0, 'rgba(224,248,255,0.95)');
+    ice2.addColorStop(1, 'rgba(224,248,255,0)');
+    g.fillStyle = ice2; g.fillRect(0, h * 0.90, w, h * 0.10);
+
+    // Graticule
+    g.strokeStyle = 'rgba(0,243,255,0.10)';
+    g.lineWidth = 1;
+    for (let lon = -180; lon <= 180; lon += 15) {
+      const [x] = lonLatToXY(lon, 0, w, h);
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
+    }
+    for (let lat = -75; lat <= 75; lat += 15) {
+      const [, y] = lonLatToXY(0, lat, w, h);
+      g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
+    }
+    // Equator emphasised
+    g.strokeStyle = 'rgba(0,243,255,0.28)'; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = 4;
+    return tex;
+  }
+
+  function makeGlowSprite(color) {
+    const s = 64;
+    const c = document.createElement('canvas');
+    c.width = s; c.height = s;
+    const g = c.getContext('2d');
+    const grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    grd.addColorStop(0, 'rgba(255,255,255,1)');
+    grd.addColorStop(0.28, color);
+    grd.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, s, s);
+    return new THREE.CanvasTexture(c);
+  }
+
+  /* ═══════════ 2. THREE.JS SCENE ═══════════ */
+
+  let renderer, scene, camera, controls, clock;
+  let earth, cloudsGrid, atmosphere, stars, satellite, orbitLine, trailLine, trailPositions, trailIndex = 0, trailCount = 0;
+  let debrisPoints, debrisData = [], threatRing, threatLine, thrustPlume;
+  let comets = [];
+  let camIntroFrom, camIntroTo, camIntroStart = null, camIntroDone = REDUCED_MOTION;
+  const viewport = $('viewport');
+
+  function initScene() {
+    scene = new THREE.Scene();
+    clock = new THREE.Clock();
+
+    camera = new THREE.PerspectiveCamera(45, viewport.clientWidth / viewport.clientHeight, 0.1, 200);
+    camIntroTo = new THREE.Vector3(0.5, 2.4, 7.2);
+    camIntroFrom = new THREE.Vector3(-9.2, 5.6, 13.4);
+    camera.position.copy(REDUCED_MOTION ? camIntroTo : camIntroFrom);
+
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(viewport.clientWidth, viewport.clientHeight);
+    renderer.setClearColor(0x05050A, 1);
+    viewport.insertBefore(renderer.domElement, viewport.firstChild);
+
+    controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.rotateSpeed = 0.5;
+    controls.zoomSpeed = 0.7;
+    controls.minDistance = 3.2;
+    controls.maxDistance = 18;
+    controls.enablePan = false;
+    controls.enabled = false; // gated: engaged only once the person clicks the viewport
+
+    // Lighting
+    scene.add(new THREE.AmbientLight(0x2a3d55, 0.85));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.35);
+    sun.position.set(6, 3.5, 5);
+    scene.add(sun);
+    const rim = new THREE.DirectionalLight(0x00f3ff, 0.45);
+    rim.position.set(-6, -1, -4);
+    scene.add(rim);
+
+    buildEarth();
+    buildStars();
+    buildComets();
+    buildOrbit();
+    buildSatellite();
+    buildDebris();
+
+    window.addEventListener('resize', onResize);
+    onResize();
+  }
+
+  function buildEarth() {
+    const geo = new THREE.SphereGeometry(EARTH_UNITS, 96, 64);
+    const mat = new THREE.MeshPhongMaterial({
+      map: makeEarthTexture(),
+      shininess: 14,
+      specular: new THREE.Color(0x14303f),
+      emissive: new THREE.Color(0x03131c),
+      emissiveIntensity: 1
+    });
+    earth = new THREE.Mesh(geo, mat);
+    earth.rotation.z = THREE.MathUtils.degToRad(23.4);
+    scene.add(earth);
+
+    // Tech wireframe shell
+    const gridGeo = new THREE.SphereGeometry(EARTH_UNITS * 1.004, 36, 18);
+    const gridMat = new THREE.MeshBasicMaterial({ color: 0x00f3ff, wireframe: true, transparent: true, opacity: 0.07 });
+    cloudsGrid = new THREE.Mesh(gridGeo, gridMat);
+    earth.add(cloudsGrid);
+
+    // Atmosphere (rim glow via fresnel-ish shader)
+    const atmGeo = new THREE.SphereGeometry(EARTH_UNITS * 1.16, 64, 48);
+    const atmMat = new THREE.ShaderMaterial({
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      side: THREE.BackSide,
+      uniforms: { uColor: { value: new THREE.Color(0x2fd8ff) } },
+      vertexShader: [
+        'varying vec3 vN; varying vec3 vP;',
+        'void main(){ vN = normalize(normalMatrix * normal);',
+        ' vec4 mv = modelViewMatrix * vec4(position,1.0); vP = mv.xyz;',
+        ' gl_Position = projectionMatrix * mv; }'
+      ].join('\n'),
+      fragmentShader: [
+        'uniform vec3 uColor; varying vec3 vN; varying vec3 vP;',
+        'void main(){',
+        ' vec3 viewDir = normalize(-vP);',
+        ' float f = pow(1.0 - abs(dot(vN, viewDir)), 3.0);',
+        ' gl_FragColor = vec4(uColor, f * 0.85);',
+        '}'
+      ].join('\n')
+    });
+    atmosphere = new THREE.Mesh(atmGeo, atmMat);
+    scene.add(atmosphere);
+  }
+
+  function buildStars() {
+    const n = 2200;
+    const pos = new Float32Array(n * 3);
+    const col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const r = 45 + Math.random() * 55;
+      const t = Math.random() * Math.PI * 2;
+      const p = Math.acos(2 * Math.random() - 1);
+      pos[i * 3] = r * Math.sin(p) * Math.cos(t);
+      pos[i * 3 + 1] = r * Math.cos(p);
+      pos[i * 3 + 2] = r * Math.sin(p) * Math.sin(t);
+      const tint = Math.random();
+      const base = 0.65 + Math.random() * 0.35;
+      col[i * 3] = base * (tint > 0.85 ? 0.7 : 1);
+      col[i * 3 + 1] = base;
+      col[i * 3 + 2] = base * (tint > 0.6 ? 1 : 0.85);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    stars = new THREE.Points(g, new THREE.PointsMaterial({
+      size: 0.32, sizeAttenuation: true, vertexColors: true,
+      map: makeGlowSprite('rgba(200,235,255,0.9)'), transparent: true, depthWrite: false
+    }));
+    scene.add(stars);
+  }
+
+  function buildComets() {
+    if (REDUCED_MOTION) return;
+    for (let i = 0; i < 5; i++) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+      const mat = new THREE.LineBasicMaterial({ color: 0xbdeeff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending });
+      const line = new THREE.Line(geo, mat);
+      scene.add(line);
+      comets.push({
+        line: line, t: -1, delay: 2 + Math.random() * 6,
+        start: new THREE.Vector3(), dir: new THREE.Vector3(),
+        len: 0, speed: 0, duration: 1
+      });
+    }
+  }
+
+  function resetComet(c) {
+    const r = 42 + Math.random() * 10;
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(THREE.MathUtils.randFloatSpread(2));
+    c.start.set(r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi) * 0.6, r * Math.sin(phi) * Math.sin(theta));
+    const toward = c.start.clone().multiplyScalar(-1).normalize();
+    const perp = new THREE.Vector3(-toward.z, 0.15, toward.x).normalize();
+    toward.addScaledVector(perp, (Math.random() - 0.5) * 0.7).normalize();
+    c.dir = toward;
+    c.len = 3 + Math.random() * 2.2;
+    c.speed = 15 + Math.random() * 12;
+    c.duration = 0.9 + Math.random() * 0.5;
+    c.t = 0;
+  }
+
+  const _cHead = new THREE.Vector3(), _cTail = new THREE.Vector3();
+  function updateComets(dt) {
+    if (REDUCED_MOTION) return;
+    comets.forEach((c) => {
+      if (c.t < 0) {
+        c.delay -= dt;
+        if (c.delay <= 0) resetComet(c);
+        return;
+      }
+      c.t += dt;
+      const p = c.t / c.duration;
+      if (p >= 1) {
+        c.t = -1;
+        c.delay = 3 + Math.random() * 10;
+        c.line.material.opacity = 0;
+        return;
+      }
+      _cHead.copy(c.start).addScaledVector(c.dir, c.speed * c.t);
+      _cTail.copy(_cHead).addScaledVector(c.dir, -c.len);
+      const arr = c.line.geometry.attributes.position.array;
+      arr[0] = _cTail.x; arr[1] = _cTail.y; arr[2] = _cTail.z;
+      arr[3] = _cHead.x; arr[4] = _cHead.y; arr[5] = _cHead.z;
+      c.line.geometry.attributes.position.needsUpdate = true;
+      const fade = p < 0.15 ? p / 0.15 : p > 0.82 ? (1 - p) / 0.18 : 1;
+      c.line.material.opacity = Math.max(0, fade) * 0.85;
+    });
+  }
+
+  function orbitRadiusUnits(altKm) {
+    return EARTH_UNITS * (1 + ALT_EXAG * altKm / R_EARTH);
+  }
+
+  function buildOrbit() {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(257 * 3), 3));
+    orbitLine = new THREE.Line(geo, new THREE.LineBasicMaterial({
+      color: 0x00f3ff, transparent: true, opacity: 0.45
+    }));
+    scene.add(orbitLine);
+    updateOrbitLine();
+
+    // Trail
+    trailPositions = new Float32Array(TRAIL_LEN * 3);
+    const tg = new THREE.BufferGeometry();
+    tg.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
+    tg.setDrawRange(0, 0);
+    trailLine = new THREE.Line(tg, new THREE.LineBasicMaterial({ color: 0xff2bd6, transparent: true, opacity: 0.9 }));
+    scene.add(trailLine);
+  }
+
+  function updateOrbitLine() {
+    const r = orbitRadiusUnits(state.altitude);
+    const inc = THREE.MathUtils.degToRad(state.inclination);
+    const arr = orbitLine.geometry.attributes.position.array;
+    for (let i = 0; i <= 256; i++) {
+      const a = (i / 256) * Math.PI * 2;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      arr[i * 3] = x;
+      arr[i * 3 + 1] = z * Math.sin(inc);
+      arr[i * 3 + 2] = z * Math.cos(inc);
+    }
+    orbitLine.geometry.attributes.position.needsUpdate = true;
+    orbitLine.geometry.computeBoundingSphere();
+  }
+
+  function buildSatellite() {
+    satellite = new THREE.Group();
+
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(0.085, 0.07, 0.12),
+      new THREE.MeshPhongMaterial({ color: 0xd8e6ef, shininess: 60, specular: 0x8899aa })
+    );
+    satellite.add(body);
+
+    const panelMat = new THREE.MeshPhongMaterial({ color: 0x0b3b66, emissive: 0x062033, shininess: 90, specular: 0x66ccff });
+    [-1, 1].forEach((s) => {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.006, 0.085), panelMat);
+      p.position.x = s * 0.155;
+      satellite.add(p);
+      const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.06, 6), new THREE.MeshBasicMaterial({ color: 0x8899aa }));
+      boom.rotation.z = Math.PI / 2;
+      boom.position.x = s * 0.072;
+      satellite.add(boom);
+    });
+
+    const dish = new THREE.Mesh(
+      new THREE.ConeGeometry(0.038, 0.05, 14, 1, true),
+      new THREE.MeshPhongMaterial({ color: 0xe6f7ff, side: THREE.DoubleSide, shininess: 40 })
+    );
+    dish.rotation.x = Math.PI / 2;
+    dish.position.z = -0.085;
+    satellite.add(dish);
+
+    // Selection halo so it stays findable when zoomed out
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: makeGlowSprite('rgba(0,243,255,0.85)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+    }));
+    halo.scale.set(0.55, 0.55, 1);
+    satellite.add(halo);
+
+    // Thrust plume (hidden until a burn)
+    thrustPlume = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: makeGlowSprite('rgba(255,43,214,0.95)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+    }));
+    thrustPlume.scale.set(0.42, 0.42, 1);
+    thrustPlume.position.z = 0.14;
+    thrustPlume.visible = false;
+    satellite.add(thrustPlume);
+
+    scene.add(satellite);
+
+    // Threat marker
+    threatRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.09, 0.115, 28),
+      new THREE.MeshBasicMaterial({ color: 0xff3b51, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+    );
+    threatRing.visible = false;
+    scene.add(threatRing);
+
+    const tlg = new THREE.BufferGeometry();
+    tlg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+    threatLine = new THREE.Line(tlg, new THREE.LineDashedMaterial({
+      color: 0xff3b51, dashSize: 0.08, gapSize: 0.06, transparent: true, opacity: 0.8
+    }));
+    threatLine.visible = false;
+    scene.add(threatLine);
+  }
+
+  function buildDebris() {
+    const pos = new Float32Array(DEBRIS_COUNT * 3);
+    const col = new Float32Array(DEBRIS_COUNT * 3);
+    const sizes = new Float32Array(DEBRIS_COUNT);
+    debrisData = [];
+
+    for (let i = 0; i < DEBRIS_COUNT; i++) {
+      const alt = 280 + Math.random() * 1450;
+      const d = {
+        alt: alt,
+        r: orbitRadiusUnits(alt),
+        inc: THREE.MathUtils.degToRad(Math.random() * 115),
+        raan: Math.random() * Math.PI * 2,
+        phase: Math.random() * Math.PI * 2,
+        n: Math.pow(orbitRadiusUnits(alt), -1.5) * 1.5,   // visual mean motion
+        size: 0.5 + Math.random() * 1.6,
+        x: 0, y: 0, z: 0
+      };
+      debrisData.push(d);
+      const hot = Math.random();
+      // red / orange mixture, a few amber "recently catalogued" objects
+      col[i * 3] = 1.0;
+      col[i * 3 + 1] = hot > 0.82 ? 0.68 : 0.18 + hot * 0.15;
+      col[i * 3 + 2] = hot > 0.94 ? 0.35 : 0.16;
+      sizes[i] = d.size;
+    }
+
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+
+    debrisPoints = new THREE.Points(g, new THREE.PointsMaterial({
+      size: 0.075,
+      sizeAttenuation: true,
+      vertexColors: true,
+      map: makeGlowSprite('rgba(255,70,70,0.95)'),
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    }));
+    scene.add(debrisPoints);
+    $('statDebris').textContent = DEBRIS_COUNT;
+  }
+
+  function onResize() {
+    if (!renderer) return;
+    const w = viewport.clientWidth, h = viewport.clientHeight;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    sizeFlatCanvases();
+  }
+
+  /* ═══════════ 3. PHYSICS + LOOP ═══════════ */
+
+  function orbitalSpeed(altKm) { return Math.sqrt(MU / (R_EARTH + altKm)); }          // km/s
+  function orbitalPeriod(altKm) {                                                      // minutes
+    const r = R_EARTH + altKm;
+    return (2 * Math.PI * Math.sqrt((r * r * r) / MU)) / 60;
+  }
+  function deltaAltitude(dv, altKm) {                                                  // km, tangential burn
+    const a = R_EARTH + altKm;
+    const v = orbitalSpeed(altKm);
+    return (2 * a * (dv / 1000)) / v;
+  }
+
+  let hudAccumulator = 0;
+
+  function animate(now) {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.05);
+
+    if (!camIntroDone) {
+      if (camIntroStart === null) camIntroStart = now || performance.now();
+      const p = Math.min(1, ((now || performance.now()) - camIntroStart) / 2400);
+      const eased = 1 - Math.pow(1 - p, 3);
+      camera.position.lerpVectors(camIntroFrom, camIntroTo, eased);
+      if (p >= 1) camIntroDone = true;
+    }
+
+    if (!state.paused) {
+      state.elapsed += dt;
+      earth.rotation.y += dt * 0.045;
+      stars.rotation.y += dt * 0.0035;
+      updateComets(dt);
+
+      // Smooth altitude transition after a burn
+      if (Math.abs(state.targetAltitude - state.altitude) > 0.1) {
+        state.altitude += (state.targetAltitude - state.altitude) * Math.min(1, dt * 1.35);
+        updateOrbitLine();
+        syncAltitudeUI();
+      }
+
+      // Satellite propagation
+      const rSat = orbitRadiusUnits(state.altitude);
+      const inc = THREE.MathUtils.degToRad(state.inclination);
+      state.theta += dt * Math.pow(rSat, -1.5) * 1.5;
+      const sx = Math.cos(state.theta) * rSat;
+      const sz = Math.sin(state.theta) * rSat;
+      satellite.position.set(sx, sz * Math.sin(inc), sz * Math.cos(inc));
+
+      // Orient along velocity
+      const ahead = state.theta + 0.05;
+      const ax = Math.cos(ahead) * rSat, az = Math.sin(ahead) * rSat;
+      satellite.lookAt(ax, az * Math.sin(inc), az * Math.cos(inc));
+
+      // Trail
+      trailPositions[trailIndex * 3] = satellite.position.x;
+      trailPositions[trailIndex * 3 + 1] = satellite.position.y;
+      trailPositions[trailIndex * 3 + 2] = satellite.position.z;
+      trailIndex = trailIndex + 1;
+      trailCount = trailIndex;
+      if (trailIndex >= TRAIL_LEN) { trailIndex = 0; trailCount = 0; }
+      trailLine.geometry.setDrawRange(0, trailCount);
+      trailLine.geometry.attributes.position.needsUpdate = true;
+
+      // Debris propagation + closest approach
+      const arr = debrisPoints.geometry.attributes.position.array;
+      let minD = Infinity, minIdx = -1;
+      for (let i = 0; i < DEBRIS_COUNT; i++) {
+        const d = debrisData[i];
+        d.phase += dt * d.n;
+        const cx = Math.cos(d.phase) * d.r;
+        const cz = Math.sin(d.phase) * d.r;
+        // rotate by inclination then RAAN
+        const yi = cz * Math.sin(d.inc);
+        const zi = cz * Math.cos(d.inc);
+        const x = cx * Math.cos(d.raan) - zi * Math.sin(d.raan);
+        const z = cx * Math.sin(d.raan) + zi * Math.cos(d.raan);
+        d.x = x; d.y = yi; d.z = z;
+        arr[i * 3] = x; arr[i * 3 + 1] = yi; arr[i * 3 + 2] = z;
+
+        const dx = x - satellite.position.x, dy = yi - satellite.position.y, dz = z - satellite.position.z;
+        const dist2 = dx * dx + dy * dy + dz * dz;
+        if (dist2 < minD) { minD = dist2; minIdx = i; }
+      }
+      debrisPoints.geometry.attributes.position.needsUpdate = true;
+
+      const missUnits = Math.sqrt(minD);
+      state.missKm = missUnits * KM_PER_UNIT;
+      state.pc = Math.max(1e-9, Math.exp(-(state.missKm * state.missKm) / (2 * SIGMA * SIGMA)));
+      if (state.pc > state.peakPc) state.peakPc = state.pc;
+
+      // Conjunction latch — count each distinct close approach once
+      if (state.pc > 1e-3 && !state.conjLatch) {
+        state.conjLatch = true;
+        state.conjunctions++;
+        pushLog('Conjunction detected · miss ' + state.missKm.toFixed(0) + ' km');
+      } else if (state.pc < 1e-4 && state.conjLatch) {
+        state.conjLatch = false;
+      }
+
+      // Threat visuals
+      if (minIdx >= 0 && state.missKm < 600) {
+        const d = debrisData[minIdx];
+        threatRing.visible = true;
+        threatRing.position.set(d.x, d.y, d.z);
+        threatRing.lookAt(camera.position);
+        const p = threatLine.geometry.attributes.position.array;
+        p[0] = satellite.position.x; p[1] = satellite.position.y; p[2] = satellite.position.z;
+        p[3] = d.x; p[4] = d.y; p[5] = d.z;
+        threatLine.geometry.attributes.position.needsUpdate = true;
+        threatLine.computeLineDistances();
+        threatLine.visible = true;
+      } else {
+        threatRing.visible = false;
+        threatLine.visible = false;
+      }
+
+      // Burn plume
+      if (state.maneuvering > 0) {
+        state.maneuvering -= dt;
+        thrustPlume.visible = true;
+        const s = 0.3 + Math.abs(Math.sin(state.elapsed * 22)) * 0.28;
+        thrustPlume.scale.set(s, s, 1);
+        trailLine.material.color.setHex(0xff2bd6);
+      } else {
+        thrustPlume.visible = false;
+        trailLine.material.color.setHex(0x00f3ff);
+      }
+
+      hudAccumulator += dt;
+      if (hudAccumulator > 0.1) { hudAccumulator = 0; updateHUD(); }
+    }
+
+    controls.update();
+    renderer.render(scene, camera);
+  }
+
+  /* ═══════════ 4. HUD ═══════════ */
+
+  function fmtSci(v) {
+    if (v < 1e-8) return '<1.0e-8';
+    const e = Math.floor(Math.log10(v));
+    const m = v / Math.pow(10, e);
+    return m.toFixed(1) + 'e' + e;
+  }
+
+  function riskWord(pc) {
+    if (pc > 1e-2) return 'critical';
+    if (pc > 1e-3) return 'high';
+    if (pc > 1e-4) return 'elevated';
+    if (pc > 1e-6) return 'low';
+    return 'negligible';
+  }
+
+  function riskColor(pc) {
+    if (pc > 1e-3) return 'var(--danger)';
+    if (pc > 1e-4) return 'var(--amber)';
+    return 'var(--safe)';
+  }
+
+  const _glowBase = new THREE.Color(0x2fd8ff);
+  const _glowDanger = new THREE.Color(0xff3b51);
+  const _glowTmp = new THREE.Color();
+  function updateThreatGlow() {
+    const severity = state.pc > 1e-3 ? 1 : state.pc > 1e-4 ? 0.4 : 0;
+    _glowTmp.copy(_glowBase).lerp(_glowDanger, severity);
+    atmosphere.material.uniforms.uColor.value.copy(_glowTmp);
+  }
+
+  function updateHUD() {
+    updateThreatGlow();
+    const pcTxt = fmtSci(state.pc);
+    const col = riskColor(state.pc);
+
+    $('pcVal').textContent = pcTxt;
+    $('pcVal').style.color = col;
+    $('pcValM').textContent = pcTxt;
+    $('pcValM').style.color = col;
+    $('pcWord').textContent = riskWord(state.pc);
+
+    const barPct = Math.min(100, Math.max(3, (Math.log10(state.pc) + 9) / 9 * 100));
+    $('pcBar').style.width = barPct.toFixed(1) + '%';
+    $('pcBar').style.background = col;
+
+    const miss = state.missKm > 4000 ? '>4000 km' : state.missKm.toFixed(0) + ' km';
+    $('missVal').textContent = miss;
+    $('missValM').textContent = miss;
+
+    $('speedVal').textContent = orbitalSpeed(state.altitude).toFixed(2) + ' km/s';
+    $('periodVal').textContent = orbitalPeriod(state.altitude).toFixed(1) + ' min';
+    $('incVal').textContent = state.inclination.toFixed(1) + '°';
+
+    // Alert banner
+    const banner = $('alertBanner');
+    banner.classList.remove('alert-nominal', 'alert-caution', 'alert-critical');
+    if (state.pc > 1e-3) {
+      banner.classList.add('alert-critical');
+      banner.textContent = 'Collision warning — debris at ' + state.missKm.toFixed(0) + ' km. Manoeuvre now.';
+      $('statusPip').style.background = 'var(--danger)';
+      $('statusPip').style.boxShadow = '0 0 10px var(--danger)';
+      $('statusText').textContent = 'Conjunction alert';
+      $('statusText').style.color = 'var(--danger)';
+    } else if (state.pc > 1e-4) {
+      banner.classList.add('alert-caution');
+      banner.textContent = 'Close approach forming — ' + state.missKm.toFixed(0) + ' km and closing.';
+      $('statusPip').style.background = 'var(--amber)';
+      $('statusPip').style.boxShadow = '0 0 10px var(--amber)';
+      $('statusText').textContent = 'Monitoring approach';
+      $('statusText').style.color = 'var(--amber)';
+    } else {
+      banner.classList.add('alert-nominal');
+      banner.textContent = 'Trajectory clear — no conjunction inside screening volume';
+      $('statusPip').style.background = 'var(--safe)';
+      $('statusPip').style.boxShadow = '0 0 10px var(--safe)';
+      $('statusText').textContent = 'Tracking LEO debris';
+      $('statusText').style.color = 'var(--cyan)';
+    }
+
+    // Ledger
+    $('ledgerBurns').textContent = state.burns;
+    $('statBurns').textContent = state.burns;
+    $('ledgerDv').textContent = state.totalDv.toFixed(0) + ' m/s';
+    $('ledgerConj').textContent = state.conjunctions;
+    $('ledgerPeak').textContent = fmtSci(state.peakPc);
+    const m = Math.floor(state.elapsed / 60), s = Math.floor(state.elapsed % 60);
+    $('ledgerTime').textContent = String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+
+  function updateFuelUI() {
+    const f = Math.max(0, state.fuel);
+    const c = f > 40 ? 'var(--cyan)' : f > 15 ? 'var(--amber)' : 'var(--danger)';
+    $('fuelVal').textContent = f.toFixed(0) + '%';
+    $('fuelVal').style.color = c;
+    $('fuelValM').textContent = f.toFixed(0) + '%';
+    $('fuelBar').style.width = f + '%';
+    $('fuelBar').style.background = c;
+    $('dvBudget').textContent = Math.round(f / FUEL_PER_DV);
+  }
+
+  function pushLog(msg) {
+    const log = $('eventLog');
+    const t = new Date();
+    const line = document.createElement('div');
+    line.className = 'log-line';
+    line.innerHTML = '<b>' + String(t.getMinutes()).padStart(2, '0') + ':' + String(t.getSeconds()).padStart(2, '0') + '</b> · ' + msg;
+    log.prepend(line);
+    while (log.children.length > 12) log.removeChild(log.lastChild);
+  }
+
+  /* ═══════════ 5. CONTROLS WIRING ═══════════ */
+
+  function paintSlider(el) {
+    const min = parseFloat(el.min), max = parseFloat(el.max), v = parseFloat(el.value);
+    el.style.setProperty('--fill', ((v - min) / (max - min) * 100) + '%');
+  }
+
+  function syncAltitudeUI() {
+    $('altVal').textContent = Math.round(state.altitude) + ' km';
+    $('semiMajor').textContent = Math.round(R_EARTH + state.altitude);
+    const s = $('altSlider');
+    s.value = Math.round(Math.min(1200, Math.max(300, state.altitude)));
+    paintSlider(s);
+  }
+
+  function syncDvUI() {
+    $('dvVal').textContent = state.dv + ' m/s';
+    $('dhPredict').textContent = '+' + deltaAltitude(state.dv, state.altitude).toFixed(0);
+    $('fuelCost').textContent = (state.dv * FUEL_PER_DV).toFixed(1);
+    paintSlider($('dvSlider'));
+    drawChart();
+    updateEfficiency();
+  }
+
+  function wireViewportGate() {
+    const gate = $('viewportGate');
+    const release = $('releaseCam');
+    const hint = $('cameraHint');
+    let engaged = false;
+
+    function engage() {
+      if (engaged) return;
+      engaged = true;
+      controls.enabled = true;
+      gate.style.opacity = '0';
+      gate.style.pointerEvents = 'none';
+      release.classList.add('show');
+      hint.style.display = 'flex';
+    }
+    function disengage() {
+      if (!engaged) return;
+      engaged = false;
+      controls.enabled = false;
+      gate.style.opacity = '1';
+      gate.style.pointerEvents = 'auto';
+      release.classList.remove('show');
+      hint.style.display = 'none';
+    }
+
+    gate.addEventListener('pointerdown', (e) => { e.preventDefault(); engage(); });
+    gate.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); engage(); }
+    });
+    release.addEventListener('click', disengage);
+    document.addEventListener('pointerdown', (e) => {
+      if (engaged && !viewport.contains(e.target) && e.target !== release) disengage();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && engaged) disengage();
+    });
+  }
+
+  function wireControls() {
+    const alt = $('altSlider'), dv = $('dvSlider');
+
+    alt.addEventListener('input', () => {
+      state.altitude = parseFloat(alt.value);
+      state.targetAltitude = state.altitude;
+      updateOrbitLine();
+      syncAltitudeUI();
+      syncDvUI();
+      trailCount = 0; trailIndex = 0;
+      trailLine.geometry.setDrawRange(0, 0);
+    });
+
+    dv.addEventListener('input', () => {
+      state.dv = parseFloat(dv.value);
+      syncDvUI();
+    });
+
+    $('btnManeuver').addEventListener('click', () => {
+      const cost = state.dv * FUEL_PER_DV;
+      if (state.dv === 0) { pushLog('Burn aborted — Δv is zero'); return; }
+      if (cost > state.fuel) {
+        pushLog('Burn aborted — need ' + cost.toFixed(1) + '% fuel, ' + state.fuel.toFixed(1) + '% left');
+        $('btnManeuver').classList.add('burn-flash');
+        setTimeout(() => $('btnManeuver').classList.remove('burn-flash'), 900);
+        return;
+      }
+      const dh = deltaAltitude(state.dv, state.altitude);
+      state.fuel -= cost;
+      state.burns++;
+      state.totalDv += state.dv;
+      state.targetAltitude = Math.min(2200, state.altitude + dh);
+      state.maneuvering = 2.2;
+      trailCount = 0; trailIndex = 0;
+      trailLine.geometry.setDrawRange(0, 0);
+      updateFuelUI();
+      pushLog('Burn executed · Δv ' + state.dv + ' m/s · Δh +' + dh.toFixed(0) + ' km');
+      $('btnManeuver').classList.add('burn-flash');
+      setTimeout(() => $('btnManeuver').classList.remove('burn-flash'), 900);
+    });
+
+    $('btnReset').addEventListener('click', () => {
+      state.altitude = 550; state.targetAltitude = 550; state.fuel = 100;
+      state.burns = 0; state.totalDv = 0; state.conjunctions = 0; state.peakPc = 0;
+      state.elapsed = 0; state.maneuvering = 0; state.theta = 0;
+      trailCount = 0; trailIndex = 0;
+      trailLine.geometry.setDrawRange(0, 0);
+      updateOrbitLine(); syncAltitudeUI(); syncDvUI(); updateFuelUI(); updateHUD();
+      $('eventLog').innerHTML = '';
+      pushLog('Mission reset · full tank, 550 km circular');
+    });
+
+    const pause = $('btnPause');
+    pause.addEventListener('click', () => {
+      state.paused = !state.paused;
+      pause.textContent = state.paused ? 'Resume' : 'Pause';
+      pause.setAttribute('aria-pressed', String(state.paused));
+      if (!state.paused) clock.getDelta();
+    });
+
+    const setMode = (mode) => {
+      state.mode = mode;
+      document.body.dataset.mode = mode;
+      $('btnSimple').setAttribute('aria-pressed', String(mode === 'simplified'));
+      $('btnSci').setAttribute('aria-pressed', String(mode === 'scientific'));
+      $('modeTag').textContent = mode === 'simplified' ? 'Simplified' : 'Scientific';
+    };
+    $('btnSimple').addEventListener('click', () => setMode('simplified'));
+    $('btnSci').addEventListener('click', () => setMode('scientific'));
+
+    [alt, dv].forEach(paintSlider);
+  }
+
+  /* ═══════════ 6. ORBITAL ELEMENTS DIAGRAM ═══════════ */
+
+  const elemCanvas = $('elemCanvas');
+  function drawElements() {
+    const c = elemCanvas, g = c.getContext('2d');
+    const w = c.clientWidth, h = 200;
+    g.clearRect(0, 0, w, h);
+
+    const a = parseFloat($('elemA').value);
+    const inc = parseFloat($('elemI').value);
+    $('elemAVal').textContent = a + ' km';
+    $('elemIVal').textContent = inc + '°';
+
+    const cx = w / 2, cy = h / 2;
+    const earthR = 26;
+    const orbR = earthR * (a / R_EARTH) * 1.05;
+
+    // background
+    g.fillStyle = 'rgba(0,243,255,0.03)';
+    g.fillRect(0, 0, w, h);
+
+    // equatorial reference plane
+    g.strokeStyle = 'rgba(255,255,255,0.16)';
+    g.setLineDash([4, 4]);
+    g.beginPath(); g.moveTo(16, cy); g.lineTo(w - 16, cy); g.stroke();
+    g.setLineDash([]);
+    g.fillStyle = 'rgba(255,255,255,0.35)';
+    g.font = '10px Inter, sans-serif';
+    g.fillText('equatorial plane', 18, cy - 7);
+
+    // orbit ellipse tilted by inclination
+    const rad = inc * Math.PI / 180;
+    g.save();
+    g.translate(cx, cy);
+    g.rotate(-rad * 0.55); // visual tilt of the ring
+    g.strokeStyle = 'rgba(0,243,255,0.9)';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.ellipse(0, 0, orbR, Math.max(5, orbR * Math.abs(Math.cos(rad)) * 0.42 + 4), 0, 0, Math.PI * 2);
+    g.stroke();
+    g.restore();
+
+    // Earth
+    const eg = g.createRadialGradient(cx - 7, cy - 7, 3, cx, cy, earthR);
+    eg.addColorStop(0, '#2a6f8f');
+    eg.addColorStop(1, '#0a2438');
+    g.fillStyle = eg;
+    g.beginPath(); g.arc(cx, cy, earthR, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = 'rgba(0,243,255,0.5)'; g.lineWidth = 1;
+    g.stroke();
+
+    // semi-major axis marker
+    g.strokeStyle = 'rgba(255,43,214,0.9)';
+    g.lineWidth = 2;
+    g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + orbR, cy - orbR * 0.18); g.stroke();
+    g.fillStyle = '#ff8fe4';
+    g.font = '600 11px Orbitron, sans-serif';
+    g.fillText('a', cx + orbR * 0.55, cy - orbR * 0.16 - 6);
+
+    // inclination arc
+    g.strokeStyle = 'rgba(0,243,255,0.8)';
+    g.lineWidth = 1.5;
+    g.beginPath(); g.arc(cx, cy, 44, -rad * 0.55, 0); g.stroke();
+    g.fillStyle = '#9fe9f5';
+    g.fillText('i = ' + inc + '°', cx + 50, cy - 12);
+
+    // note
+    let note;
+    if (inc < 10) note = 'Near-equatorial: the ground track stays over the tropics, useful for regional coverage.';
+    else if (inc > 95) note = 'Retrograde and near sun-synchronous — the orbit crosses each latitude at the same local time, which is why imaging satellites live here.';
+    else if (inc > 80) note = 'Polar: every latitude passes underneath, so the whole planet gets covered.';
+    else note = 'Mid-inclination: coverage reaches to about ' + inc + '° north and south, matching most crewed and communications orbits.';
+    const alt = Math.round(a - R_EARTH);
+    $('elemNote').textContent = 'Altitude ' + alt + ' km · period ' + orbitalPeriod(alt).toFixed(0) + ' min. ' + note;
+  }
+
+  /* ═══════════ 7. KESSLER CASCADE ═══════════ */
+
+  const kCanvas = $('kesslerCanvas');
+  let kObjs = [], kRunning = false, kHits = 0, kRaf = null;
+
+  function kInit() {
+    kObjs = [];
+    kHits = 0;
+    const w = kCanvas.clientWidth || 300, h = 200;
+    for (let i = 0; i < 40; i++) {
+      const r = 42 + Math.random() * 46;
+      kObjs.push({
+        r: r,
+        a: Math.random() * Math.PI * 2,
+        sp: (Math.random() > 0.5 ? 1 : -1) * (0.004 + Math.random() * 0.010) * (70 / r),
+        sz: 2.4,
+        frag: false,
+        drift: (Math.random() - 0.5) * 0.06
+      });
+    }
+    $('kObjects').textContent = kObjs.length;
+    $('kHits').textContent = '0';
+    kDraw();
+  }
+
+  function kStep() {
+    const w = kCanvas.clientWidth || 300, h = 200;
+    const cx = w / 2, cy = h / 2;
+
+    kObjs.forEach((o) => {
+      o.a += o.sp;
+      o.r += o.drift;
+      if (o.r < 34) { o.r = 34; o.drift = Math.abs(o.drift); }
+      if (o.r > 96) { o.r = 96; o.drift = -Math.abs(o.drift); }
+      o.x = cx + Math.cos(o.a) * o.r;
+      o.y = cy + Math.sin(o.a) * o.r * 0.55;
+    });
+
+    // pairwise collision check
+    if (kObjs.length < 420) {
+      outer:
+      for (let i = 0; i < kObjs.length; i++) {
+        for (let j = i + 1; j < kObjs.length; j++) {
+          const dx = kObjs[i].x - kObjs[j].x, dy = kObjs[i].y - kObjs[j].y;
+          if (dx * dx + dy * dy < 9) {
+            const px = kObjs[i].x, py = kObjs[i].y;
+            const baseR = kObjs[i].r;
+            kObjs.splice(j, 1);
+            kObjs.splice(i, 1);
+            for (let f = 0; f < 5; f++) {
+              kObjs.push({
+                r: baseR + (Math.random() - 0.5) * 16,
+                a: Math.atan2(py - cy, px - cx) + (Math.random() - 0.5) * 0.8,
+                sp: (Math.random() > 0.5 ? 1 : -1) * (0.006 + Math.random() * 0.016),
+                sz: 1.6, frag: true, flash: 1,
+                drift: (Math.random() - 0.5) * 0.10
+              });
+            }
+            kHits++;
+            break outer;
+          }
+        }
+      }
+    }
+
+    $('kObjects').textContent = kObjs.length;
+    $('kHits').textContent = kHits;
+
+    if (kObjs.length > 300) {
+      $('kNote').textContent = 'Runaway: fragments now generate collisions faster than orbits decay. This band becomes unusable for decades.';
+      $('kNote').style.color = 'var(--danger)';
+    } else if (kHits > 0) {
+      $('kNote').textContent = 'Each impact replaces two objects with many smaller ones, and every fragment is a new hazard.';
+      $('kNote').style.color = 'var(--amber)';
+    }
+  }
+
+  function kDraw() {
+    const c = kCanvas, g = c.getContext('2d');
+    const w = c.clientWidth || 300, h = 200;
+    const cx = w / 2, cy = h / 2;
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = 'rgba(0,243,255,0.03)';
+    g.fillRect(0, 0, w, h);
+
+    // orbital band guides
+    g.strokeStyle = 'rgba(255,255,255,0.07)';
+    [45, 68, 92].forEach((r) => {
+      g.beginPath(); g.ellipse(cx, cy, r, r * 0.55, 0, 0, Math.PI * 2); g.stroke();
+    });
+
+    // Earth
+    const eg = g.createRadialGradient(cx - 5, cy - 5, 2, cx, cy, 22);
+    eg.addColorStop(0, '#2a6f8f'); eg.addColorStop(1, '#08202f');
+    g.fillStyle = eg;
+    g.beginPath(); g.arc(cx, cy, 22, 0, Math.PI * 2); g.fill();
+
+    kObjs.forEach((o) => {
+      if (o.x === undefined) { o.x = cx + Math.cos(o.a) * o.r; o.y = cy + Math.sin(o.a) * o.r * 0.55; }
+      if (o.flash > 0) {
+        g.fillStyle = 'rgba(255,180,60,' + o.flash + ')';
+        g.beginPath(); g.arc(o.x, o.y, 6 * o.flash + 2, 0, Math.PI * 2); g.fill();
+        o.flash -= 0.05;
+      }
+      g.fillStyle = o.frag ? '#ff3b51' : '#00f3ff';
+      g.shadowColor = o.frag ? 'rgba(255,59,81,0.8)' : 'rgba(0,243,255,0.8)';
+      g.shadowBlur = 6;
+      g.beginPath(); g.arc(o.x, o.y, o.sz, 0, Math.PI * 2); g.fill();
+      g.shadowBlur = 0;
+    });
+  }
+
+  function kLoop() {
+    if (kRunning) kStep();
+    kDraw();
+    kRaf = requestAnimationFrame(kLoop);
+  }
+
+  /* ═══════════ 8. ADR CARD ═══════════ */
+
+  const ADR = {
+    laser: {
+      title: 'Laser ablation',
+      body: 'A ground or space-based pulse vaporises a thin layer off the debris surface. The escaping plume acts as a tiny thruster, nudging the fragment onto a lower orbit where the atmosphere finishes the job. Nothing has to be launched to meet the target, which makes it the only realistic option for centimetre-scale fragments.',
+      tags: ['No rendezvous needed', 'Best under 10 cm', 'Dual-use concerns']
+    },
+    net: {
+      title: 'Capture nets',
+      body: 'A chaser satellite fires a weighted net that wraps around a tumbling object. Nets tolerate irregular shapes and unknown spin, so they suit dead rocket stages that were never built to be captured. Once secured, a tether or drag sail pulls the bundle down.',
+      tags: ['Handles tumbling', 'Large objects', 'One shot per net']
+    },
+    arm: {
+      title: 'Robotic arm',
+      body: 'A servicing spacecraft matches orbit, closes in, and grips a launch adapter ring or engine nozzle. It is the most controlled method and the only one that can also refuel or repair a working satellite, but it needs the target to be de-spun first and demands precise relative navigation.',
+      tags: ['Highest precision', 'Servicing capable', 'Needs de-spin']
+    }
+  };
+  let adrCurrent = 'laser', adrPhase = 0;
+
+  function drawADR() {
+    const c = $('adrCanvas'), g = c.getContext('2d');
+    const w = c.clientWidth || 300, h = 176;
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = 'rgba(5,10,18,0.9)';
+    g.fillRect(0, 0, w, h);
+
+    // starfield
+    g.fillStyle = 'rgba(255,255,255,0.28)';
+    for (let i = 0; i < 26; i++) {
+      const x = (i * 97) % w, y = (i * 53) % h;
+      g.fillRect(x, y, 1, 1);
+    }
+
+    const t = adrPhase;
+    const targetX = w * 0.72, targetY = h * 0.42;
+
+    // Target debris (tumbling box)
+    g.save();
+    g.translate(targetX, targetY);
+    g.rotate(t * 0.9);
+    g.fillStyle = '#7d8794';
+    g.fillRect(-11, -7, 22, 14);
+    g.fillStyle = '#4d5560';
+    g.fillRect(-11, -7, 22, 4);
+    g.restore();
+
+    if (adrCurrent === 'laser') {
+      const sx = w * 0.12, sy = h * 0.78;
+      // ground station
+      g.fillStyle = '#0d3a4a';
+      g.beginPath(); g.moveTo(sx - 16, sy + 12); g.lineTo(sx + 16, sy + 12); g.lineTo(sx + 9, sy - 4); g.lineTo(sx - 9, sy - 4); g.closePath(); g.fill();
+      g.strokeStyle = 'rgba(0,243,255,0.6)'; g.stroke();
+      // beam
+      const pulse = 0.55 + 0.45 * Math.abs(Math.sin(t * 3));
+      const grd = g.createLinearGradient(sx, sy, targetX, targetY);
+      grd.addColorStop(0, 'rgba(0,243,255,' + (0.25 * pulse) + ')');
+      grd.addColorStop(1, 'rgba(0,243,255,' + (0.95 * pulse) + ')');
+      g.strokeStyle = grd; g.lineWidth = 2.6;
+      g.beginPath(); g.moveTo(sx, sy - 4); g.lineTo(targetX, targetY); g.stroke();
+      // ablation plume
+      g.fillStyle = 'rgba(255,255,255,' + (0.5 * pulse) + ')';
+      g.beginPath(); g.arc(targetX - 12, targetY + 5, 4 + pulse * 3, 0, Math.PI * 2); g.fill();
+    }
+
+    if (adrCurrent === 'net') {
+      const cx = w * 0.16 + (w * 0.42) * ((t * 0.5) % 1);
+      const cy = h * 0.5;
+      // chaser
+      g.fillStyle = '#d8e6ef';
+      g.fillRect(w * 0.10 - 8, cy - 6, 16, 12);
+      g.fillStyle = '#0b3b66';
+      g.fillRect(w * 0.10 - 20, cy - 2, 10, 5);
+      g.fillRect(w * 0.10 + 10, cy - 2, 10, 5);
+      // net mesh
+      const spread = 6 + 20 * ((t * 0.5) % 1);
+      g.strokeStyle = 'rgba(255,43,214,0.85)';
+      g.lineWidth = 1.2;
+      for (let i = -2; i <= 2; i++) {
+        g.beginPath();
+        g.moveTo(w * 0.10 + 8, cy);
+        g.quadraticCurveTo((w * 0.10 + cx) / 2, cy + i * spread * 0.5, cx, cy + i * spread * 0.45);
+        g.stroke();
+      }
+      g.beginPath(); g.ellipse(cx, cy, 5, spread * 0.5, 0, 0, Math.PI * 2); g.stroke();
+    }
+
+    if (adrCurrent === 'arm') {
+      const baseX = w * 0.18, baseY = h * 0.55;
+      const reach = 0.5 + 0.5 * Math.sin(t * 1.1);
+      const jx = baseX + (targetX - baseX) * 0.45 * reach;
+      const jy = baseY - 26 * reach;
+      const gx = baseX + (targetX - baseX) * 0.88 * reach;
+      const gy = baseY + (targetY - baseY) * 0.95 * reach;
+      // servicer
+      g.fillStyle = '#d8e6ef'; g.fillRect(baseX - 14, baseY - 10, 26, 20);
+      g.fillStyle = '#0b3b66'; g.fillRect(baseX - 32, baseY - 4, 16, 7); g.fillRect(baseX + 14, baseY - 4, 16, 7);
+      // arm
+      g.strokeStyle = '#b9c7d2'; g.lineWidth = 4; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(baseX + 10, baseY - 4); g.lineTo(jx, jy); g.lineTo(gx, gy); g.stroke();
+      g.strokeStyle = 'rgba(0,243,255,0.9)'; g.lineWidth = 2;
+      g.beginPath(); g.arc(jx, jy, 4, 0, Math.PI * 2); g.stroke();
+      // gripper
+      g.beginPath(); g.moveTo(gx - 5, gy - 6); g.lineTo(gx + 3, gy); g.lineTo(gx - 5, gy + 6); g.stroke();
+    }
+
+    g.strokeStyle = 'rgba(0,243,255,0.14)';
+    g.lineWidth = 1;
+    g.strokeRect(0.5, 0.5, w - 1, h - 1);
+  }
+
+  function setADR(key) {
+    adrCurrent = key;
+    const d = ADR[key];
+    $('adrTitle').textContent = d.title;
+    $('adrBody').textContent = d.body;
+    $('adrTags').innerHTML = d.tags.map((t) => '<span class="tag">' + t + '</span>').join('');
+    document.querySelectorAll('.adr-tab').forEach((b) => {
+      const on = b.dataset.adr === key;
+      b.setAttribute('aria-selected', String(on));
+      b.style.borderColor = on ? 'rgba(0,243,255,0.6)' : 'rgba(255,255,255,0.14)';
+      b.style.color = on ? '#d9fbff' : 'var(--ink-dim)';
+    });
+  }
+
+  /* ═══════════ 9. TRADEOFF CHART ═══════════ */
+
+  function riskReduction(dv) { return 1 - Math.exp(-dv / 52); }     // saturating
+  function fuelFraction(dv) { return Math.min(1, dv * FUEL_PER_DV / 100); }
+
+  function drawChart() {
+    const c = $('chartCanvas');
+    if (!c) return;
+    const g = c.getContext('2d');
+    const w = c.clientWidth, h = 330;
+    g.clearRect(0, 0, w, h);
+
+    const padL = 52, padR = 22, padT = 20, padB = 42;
+    const plotW = w - padL - padR, plotH = h - padT - padB;
+    const X = (dv) => padL + (dv / 200) * plotW;
+    const Y = (f) => padT + (1 - f) * plotH;
+
+    // best-value band (where marginal risk per unit fuel is still high)
+    g.fillStyle = 'rgba(0,243,255,0.10)';
+    g.fillRect(X(25), padT, X(85) - X(25), plotH);
+    g.strokeStyle = 'rgba(0,243,255,0.35)';
+    g.setLineDash([3, 4]);
+    g.strokeRect(X(25) + 0.5, padT + 0.5, X(85) - X(25), plotH);
+    g.setLineDash([]);
+    g.fillStyle = 'rgba(0,243,255,0.65)';
+    g.font = '10px Inter, sans-serif';
+    g.fillText('best value', X(25) + 8, padT + 15);
+
+    // grid
+    g.strokeStyle = 'rgba(255,255,255,0.07)';
+    g.lineWidth = 1;
+    for (let i = 0; i <= 5; i++) {
+      const y = padT + (i / 5) * plotH;
+      g.beginPath(); g.moveTo(padL, y); g.lineTo(w - padR, y); g.stroke();
+      g.fillStyle = 'rgba(143,166,180,0.75)';
+      g.font = '10px Inter, sans-serif';
+      g.textAlign = 'right';
+      g.fillText((100 - i * 20) + '%', padL - 10, y + 3);
+      g.textAlign = 'left';
+    }
+    for (let dv = 0; dv <= 200; dv += 40) {
+      const x = X(dv);
+      g.strokeStyle = 'rgba(255,255,255,0.05)';
+      g.beginPath(); g.moveTo(x, padT); g.lineTo(x, padT + plotH); g.stroke();
+      g.fillStyle = 'rgba(143,166,180,0.75)';
+      g.textAlign = 'center';
+      g.fillText(dv, x, h - 22);
+      g.textAlign = 'left';
+    }
+
+    // axis labels
+    g.fillStyle = 'rgba(143,166,180,0.9)';
+    g.font = '11px Inter, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('Manoeuvre Δv (m/s)', padL + plotW / 2, h - 6);
+    g.save();
+    g.translate(14, padT + plotH / 2);
+    g.rotate(-Math.PI / 2);
+    g.fillText('Share of maximum', 0, 0);
+    g.restore();
+    g.textAlign = 'left';
+
+    // risk-reduction curve (filled)
+    g.beginPath();
+    g.moveTo(X(0), Y(0));
+    for (let dv = 0; dv <= 200; dv += 2) g.lineTo(X(dv), Y(riskReduction(dv)));
+    g.lineTo(X(200), Y(0));
+    g.closePath();
+    const rg = g.createLinearGradient(0, padT, 0, padT + plotH);
+    rg.addColorStop(0, 'rgba(0,243,255,0.26)');
+    rg.addColorStop(1, 'rgba(0,243,255,0.02)');
+    g.fillStyle = rg; g.fill();
+
+    g.beginPath();
+    for (let dv = 0; dv <= 200; dv += 2) {
+      const x = X(dv), y = Y(riskReduction(dv));
+      dv === 0 ? g.moveTo(x, y) : g.lineTo(x, y);
+    }
+    g.strokeStyle = '#00f3ff'; g.lineWidth = 2.4;
+    g.shadowColor = 'rgba(0,243,255,0.7)'; g.shadowBlur = 10;
+    g.stroke();
+    g.shadowBlur = 0;
+
+    // fuel line
+    g.beginPath();
+    for (let dv = 0; dv <= 200; dv += 4) {
+      const x = X(dv), y = Y(fuelFraction(dv));
+      dv === 0 ? g.moveTo(x, y) : g.lineTo(x, y);
+    }
+    g.strokeStyle = '#ff2bd6'; g.lineWidth = 2.2;
+    g.shadowColor = 'rgba(255,43,214,0.6)'; g.shadowBlur = 8;
+    g.stroke();
+    g.shadowBlur = 0;
+
+    // live marker
+    const dv = state.dv;
+    const mx = X(dv), myR = Y(riskReduction(dv)), myF = Y(fuelFraction(dv));
+    g.strokeStyle = 'rgba(255,255,255,0.35)';
+    g.setLineDash([3, 3]);
+    g.beginPath(); g.moveTo(mx, padT); g.lineTo(mx, padT + plotH); g.stroke();
+    g.setLineDash([]);
+
+    g.fillStyle = '#00f3ff';
+    g.beginPath(); g.arc(mx, myR, 5, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#05050A';
+    g.beginPath(); g.arc(mx, myR, 2, 0, Math.PI * 2); g.fill();
+
+    g.fillStyle = '#ff2bd6';
+    g.beginPath(); g.arc(mx, myF, 5, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#05050A';
+    g.beginPath(); g.arc(mx, myF, 2, 0, Math.PI * 2); g.fill();
+
+    // marker callout
+    const label = dv + ' m/s · risk −' + (riskReduction(dv) * 100).toFixed(0) + '% · fuel ' + (fuelFraction(dv) * 100).toFixed(0) + '%';
+    g.font = '600 11px Orbitron, sans-serif';
+    const tw = g.measureText(label).width + 16;
+    const bx = Math.min(w - padR - tw, Math.max(padL, mx - tw / 2));
+    g.fillStyle = 'rgba(8,13,24,0.92)';
+    g.strokeStyle = 'rgba(0,243,255,0.4)';
+    g.lineWidth = 1;
+    g.beginPath();
+    if (g.roundRect) g.roundRect(bx, padT - 2, tw, 22, 6);
+    else g.rect(bx, padT - 2, tw, 22);
+    g.fill(); g.stroke();
+    g.fillStyle = '#c9f6ff';
+    g.fillText(label, bx + 8, padT + 13);
+  }
+
+  function updateEfficiency() {
+    const dv = state.dv;
+    const eff = dv === 0 ? 0 : (riskReduction(dv) * 100) / (dv * FUEL_PER_DV);
+    $('effVal').textContent = dv === 0 ? '—' : eff.toFixed(1) + '×';
+    let msg;
+    if (dv === 0) msg = 'With no burn, the spacecraft holds its orbit and accepts whatever the debris environment delivers. Move the Δv slider to price a manoeuvre.';
+    else if (dv < 25) msg = 'A small burn buys real separation for very little propellant — this is where most operational collision-avoidance manoeuvres sit.';
+    else if (dv <= 85) msg = 'The efficient band. Risk falls steeply here while the tank barely moves, so each metre per second still earns its place.';
+    else if (dv <= 140) msg = 'Diminishing returns. The risk curve is flattening while propellant keeps draining linearly — you are paying for margin, not safety.';
+    else msg = 'Past the knee of the curve. Spending this much on one burn shortens mission life without meaningfully lowering collision probability.';
+    $('chartInsight').textContent = msg;
+  }
+
+  /* ═══════════ 10. FLAT CANVAS SIZING (DPI aware) ═══════════ */
+
+  function fitCanvas(c, cssH) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cssW = c.clientWidth || c.parentElement.clientWidth;
+    c.width = Math.round(cssW * dpr);
+    c.height = Math.round(cssH * dpr);
+    c.style.height = cssH + 'px';
+    const g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function sizeFlatCanvases() {
+    fitCanvas($('elemCanvas'), 200);
+    fitCanvas($('kesslerCanvas'), 200);
+    fitCanvas($('adrCanvas'), 176);
+    fitCanvas($('chartCanvas'), 330);
+    drawElements(); kDraw(); drawADR(); drawChart();
+  }
+
+  /* ═══════════ 11. COUNTERS ═══════════ */
+
+  function countUp(el, target, suffix, dur) {
+    const start = performance.now();
+    function tick(now) {
+      const p = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = Math.round(target * eased).toLocaleString('en-US') + (suffix || '');
+      if (p < 1) requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  function initCounters() {
+    const section = $('vision2030');
+    let fired = false;
+    const run = () => {
+      if (fired) return;
+      fired = true;
+      countUp($('countA'), 36000, '+', 1600);
+      countUp($('countB'), 1100000, '+', 1900);
+      countUp($('countC'), 10, ' km/s', 1200);
+    };
+    if ('IntersectionObserver' in window) {
+      const io = new IntersectionObserver((entries) => {
+        entries.forEach((e) => { if (e.isIntersecting) { run(); io.disconnect(); } });
+      }, { threshold: 0.25 });
+      io.observe(section);
+    } else { run(); }
+  }
+
+  /* ═══════════ 12. BOOT ═══════════ */
+
+  function boot() {
+    if (typeof THREE === 'undefined') {
+      $('loaderMsg').textContent = 'Three.js failed to load — check the network connection and reload.';
+      return;
+    }
+    $('loaderMsg').textContent = 'Populating debris catalogue';
+
+    initScene();
+    wireControls();
+    wireViewportGate();
+    syncAltitudeUI();
+    syncDvUI();
+    updateFuelUI();
+    updateHUD();
+    pushLog('Mission start · 550 km circular, i = 51.6°');
+
+    // physics module
+    $('elemA').addEventListener('input', () => { drawElements(); paintSlider($('elemA')); });
+    $('elemI').addEventListener('input', () => { drawElements(); paintSlider($('elemI')); });
+    paintSlider($('elemA')); paintSlider($('elemI'));
+
+    kInit();
+    kLoop();
+    $('kToggle').addEventListener('click', () => {
+      kRunning = !kRunning;
+      $('kToggle').textContent = kRunning ? 'Pause cascade' : 'Start cascade';
+    });
+    $('kReset').addEventListener('click', () => {
+      kRunning = false;
+      $('kToggle').textContent = 'Start cascade';
+      $('kNote').textContent = 'Below the cascade threshold, removal beats creation and the population decays.';
+      $('kNote').style.color = 'var(--ink-dim)';
+      kInit();
+    });
+
+    document.querySelectorAll('.adr-tab').forEach((b) => {
+      b.addEventListener('click', () => setADR(b.dataset.adr));
+    });
+    setADR('laser');
+    setInterval(() => { adrPhase += 0.06; drawADR(); }, 40);
+
+    sizeFlatCanvases();
+    initCounters();
+
+    window.addEventListener('resize', () => { sizeFlatCanvases(); });
+
+    // Hide loader once the first frame is on screen
+    requestAnimationFrame(() => {
+      animate();
+      setTimeout(() => {
+        const l = $('loader');
+        l.style.transition = 'opacity 500ms ease';
+        l.style.opacity = '0';
+        document.body.classList.add('loaded');
+        setTimeout(() => l.remove(), 520);
+      }, 260);
+    });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
+</script>
+</body>
+</html>
