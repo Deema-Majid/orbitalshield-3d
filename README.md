@@ -4,6 +4,8 @@ A space debris avoidance and orbital trajectory simulator that runs in the brows
 
 **Try it:** https://deema-majid.github.io/orbitalshield-3d/
 
+![The simulator: flight controls on the left, the 3D Earth and spacecraft in the middle, live telemetry on the right](docs/simulator.png)
+
 محاكي ثلاثي الأبعاد لتفادي الحطام الفضائي ومسارات المدارات، يعمل في المتصفح مباشرة. [النسخة العربية من الشرح في الأسفل](#بالعربية).
 
 ## What you can do
@@ -20,7 +22,11 @@ A space debris avoidance and orbital trajectory simulator that runs in the brows
 - Kessler syndrome: start a collision cascade and watch the fragment count run away.
 - Active debris removal: compare laser ablation, capture nets and robotic arms.
 
+![The three physics panels: orbital elements, a Kessler cascade in progress, and active debris removal](docs/physics.png)
+
 **Weigh fuel against risk.** A chart plots propellant consumed against risk removed for the current thrust setting, next to a mission ledger of burns, total Δv, close approaches and peak collision probability.
+
+![The chart of fuel spent against risk removed, beside the mission ledger](docs/analytics.png)
 
 The page closes with a section on why orbital sustainability matters to the space sector goals of Saudi Vision 2030.
 
